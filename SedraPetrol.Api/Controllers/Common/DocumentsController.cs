@@ -34,6 +34,13 @@ public class DocumentsController : ApiControllerBase
     public async Task<IActionResult> Upload([FromForm] UploadForm form)
     {
         var file = form.File ?? throw new AppException("file is required.");
+        // identity documents (UAT-01-05): a scan or photo only, at most 5 MB
+        if (IdentityDocTypes.Contains(form.DocumentType ?? ""))
+        {
+            var ext = Path.GetExtension(file.FileName);
+            if (!IdentityExtensions.Contains(ext)) throw new AppException($"An identity document must be a PDF, JPG or PNG file (got '{ext}').");
+            if (file.Length > IdentityMaxBytes) throw new AppException("An identity document must be 5 MB or smaller.");
+        }
         var (path, size) = await Files.SaveAsync(file, form.EntityType);
         var d = new Document
         {
@@ -44,6 +51,10 @@ public class DocumentsController : ApiControllerBase
         await Db.SaveChangesAsync();
         return Ok(new { d.Id, url = $"/api/documents/{d.Id}/download" });
     }
+
+    private static readonly HashSet<string> IdentityDocTypes = new(StringComparer.OrdinalIgnoreCase) { "emirates_id", "passport", "trade_license" };
+    private static readonly HashSet<string> IdentityExtensions = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".jpg", ".jpeg", ".png" };
+    private const long IdentityMaxBytes = 5L * 1024 * 1024;
 
     public class UploadForm
     {

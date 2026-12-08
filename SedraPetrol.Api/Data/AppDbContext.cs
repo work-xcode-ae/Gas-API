@@ -295,6 +295,7 @@ public partial class AppDbContext : DbContext
     // ======================================================================
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        ValidateContactFormats();
         ApplyAudit();
         if (_writingTrail) return base.SaveChanges(acceptAllChangesOnSuccess);
         var pending = CaptureTrail();
@@ -310,6 +311,7 @@ public partial class AppDbContext : DbContext
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        ValidateContactFormats();
         ApplyAudit();
         if (_writingTrail) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         var pending = CaptureTrail();
@@ -327,7 +329,7 @@ public partial class AppDbContext : DbContext
     // Audit trail: every insert / update / delete of every table (mandatory, automatic)
     // ======================================================================
     private bool _writingTrail;
-    private static readonly HashSet<Type> NotAudited = new() { typeof(AuditTrail), typeof(AuditTrailLink), typeof(ActivityLog), typeof(NumberSequence), typeof(RefreshToken) };
+    private static readonly HashSet<Type> NotAudited = new() { typeof(AuditTrail), typeof(AuditTrailLink), typeof(ActivityLog), typeof(NumberSequence), typeof(RefreshToken), typeof(Notification) };
     /// <summary>Reference tables that are not worth a history link (every row points to them).</summary>
     private static readonly HashSet<string> NoLinkTypes = new() { "LookupValue", "LookupType", "Branch", "Company", "Currency", "AppUser", "Emirate", "City", "GasType", "FiscalPeriod", "NumberSequence" };
     /// <summary>Second hop: rows that point to a unit / tank are also linked to its building.</summary>
@@ -451,6 +453,57 @@ public partial class AppDbContext : DbContext
     }
 
     private static string? Trim(string? s, int max) => s == null ? null : s.Length <= max ? s : s[..max];
+
+    /// <summary>
+    /// Phone / Emirates ID / IBAN format checks on every save path (UAT-01-02/03/04).
+    /// Only new rows and changed values are checked, so old records with bad values can still be edited
+    /// as long as those fields are not touched.
+    /// </summary>
+    private void ValidateContactFormats()
+    {
+        if (_writingTrail) return;
+        static bool Touched(EntityEntry e, string prop) =>
+            e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(prop).IsModified);
+        string? LookupCode(long? id) => id == null ? null : LookupValues.Find(id.Value)?.Code;
+        void Check(string? error) { if (error != null) throw new AppException(error); }
+
+        foreach (var e in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified).ToList())
+        {
+            switch (e.Entity)
+            {
+                case Party p:
+                    if (Touched(e, nameof(Party.Phone))) Check(ContactValidation.PhoneError(p.Phone));
+                    // UAT-15: one party per Emirates ID / trade licence
+                    if (Touched(e, nameof(Party.EmiratesId)) && PartyKeys.Norm(p.EmiratesId) is { } eidKey)
+                    {
+                        var other = Parties.IgnoreQueryFilters().Where(PartyKeys.SameEid(eidKey)).Where(x => x.Id != p.Id && !x.IsDeleted).Select(x => x.PartyCode).FirstOrDefault();
+                        if (other != null) throw new BusinessRuleException($"Emirates ID {p.EmiratesId} is already registered ({other}).", "duplicate_emirates_id");
+                    }
+                    if (Touched(e, nameof(Party.TradeLicenseNo)) && PartyKeys.Norm(p.TradeLicenseNo) is { } licKey)
+                    {
+                        var other = Parties.IgnoreQueryFilters().Where(PartyKeys.SameLicence(licKey)).Where(x => x.Id != p.Id && !x.IsDeleted).Select(x => x.PartyCode).FirstOrDefault();
+                        if (other != null) throw new BusinessRuleException($"Trade licence {p.TradeLicenseNo} is already registered ({other}).", "duplicate_trade_license");
+                    }
+                    // companies may keep a trade-licence number in this column (Customers screen), so only individuals are checked
+                    if (Touched(e, nameof(Party.EmiratesId)) && !string.IsNullOrWhiteSpace(p.EmiratesId) && LookupCode(p.PartyTypeId) == "individual")
+                        Check(ContactValidation.EmiratesIdError(p.EmiratesId));
+                    break;
+                case PartyContact c when Touched(e, nameof(PartyContact.Value)):
+                    if (LookupCode(c.ContactTypeId) is "phone" or "mobile") Check(ContactValidation.PhoneError(c.Value));
+                    break;
+                case PartyBankAccount b when Touched(e, nameof(PartyBankAccount.Iban)):
+                    Check(ContactValidation.IbanError(b.Iban));
+                    break;
+                case BankAccount b when Touched(e, nameof(BankAccount.Iban)):
+                    Check(ContactValidation.IbanError(b.Iban));
+                    break;
+                case PremisesSignatory s:
+                    if (Touched(e, nameof(PremisesSignatory.Phone))) Check(ContactValidation.PhoneError(s.Phone));
+                    if (Touched(e, nameof(PremisesSignatory.EmiratesId))) Check(ContactValidation.EmiratesIdError(s.EmiratesId));
+                    break;
+            }
+        }
+    }
 
     private void ApplyAudit()
     {

@@ -213,6 +213,11 @@ public class BuildingsController : ApiControllerBase
     public async Task<IActionResult> Create([FromBody] BuildingInput input)
     {
         if (string.IsNullOrWhiteSpace(input.NameAr) && string.IsNullOrWhiteSpace(input.NameEn)) throw new AppException("Building name is required.");
+        // UAT-01-01: a building is created complete — owner, floors, units and tanks
+        if (input.Owners is not { Count: > 0 }) throw new AppException("At least one owner is required.");
+        if (input.TotalFloors is not > 0) throw new AppException("The number of floors is required.");
+        if (input.Units is not { Count: > 0 }) throw new AppException("At least one unit is required.");
+        if (input.Tanks is not { Count: > 0 }) throw new AppException("At least one tank is required.");
         var branchId = RequireBranch(input.BranchId);
         await using var tx = await Db.Database.BeginTransactionAsync();
 

@@ -76,7 +76,7 @@ public class PartyService
         var eid = Pick(i.EmiratesId, p.EmiratesId);
         if (eid != null && eid != p.EmiratesId)
         {
-            var other = await _db.Parties.Where(x => x.EmiratesId == eid && x.Id != p.Id).Select(x => x.PartyCode).FirstOrDefaultAsync();
+            var other = await _db.Parties.Where(PartyKeys.SameEid(PartyKeys.Norm(eid)!)).Where(x => x.Id != p.Id).Select(x => x.PartyCode).FirstOrDefaultAsync();
             if (other != null) throw new BusinessRuleException($"Emirates ID {eid} is already registered ({other}).");
         }
         p.EmiratesId = eid;
@@ -105,8 +105,8 @@ public class PartyService
         if (input.Id != 0) return;
         if (Clean(input.NameAr) == null && Clean(input.NameEn) == null) throw new AppException("The name is required.");
         var eid = Clean(input.EmiratesId); var lic = Clean(input.TradeLicenseNo);
-        var existing = eid != null ? await _db.Parties.FirstOrDefaultAsync(x => x.EmiratesId == eid)
-                     : lic != null ? await _db.Parties.FirstOrDefaultAsync(x => x.TradeLicenseNo == lic) : null;
+        var existing = eid != null ? await _db.Parties.FirstOrDefaultAsync(PartyKeys.SameEid(PartyKeys.Norm(eid)!))
+                     : lic != null ? await _db.Parties.FirstOrDefaultAsync(PartyKeys.SameLicence(PartyKeys.Norm(lic)!)) : null;
         if (existing != null)
         {
             if (_db.Find(role.GetType(), existing.Id) != null)

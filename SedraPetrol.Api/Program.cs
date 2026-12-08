@@ -26,6 +26,7 @@ builder.Services.AddScoped<LookupService>();
 builder.Services.AddScoped<NumberingService>();
 builder.Services.AddScoped<PartyService>();
 builder.Services.AddScoped<ActivityLogger>();
+builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<PostingService>();
 builder.Services.AddScoped<BillingService>();
 builder.Services.AddScoped<OwnerBillingService>();

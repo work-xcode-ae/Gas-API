@@ -73,7 +73,7 @@ public class DataSeeder
         ("ACCOUNT_TYPE", "Account type", "نوع الحساب", new[] { ("asset", "Asset", "أصول"), ("liability", "Liability", "خصوم"), ("equity", "Equity", "حقوق ملكية"), ("revenue", "Revenue", "إيرادات"), ("expense", "Expense", "مصروفات") }),
         ("JOURNAL_STATUS", "Journal status", "حالة القيد", new[] { ("draft", "Draft", "مسودة"), ("posted", "Posted", "مرحل"), ("reversed", "Reversed", "معكوس") }),
         ("BILL_STATUS", "Vendor bill status", "حالة فاتورة المورد", new[] { ("draft", "Draft", "مسودة"), ("pending", "Pending", "معلقة"), ("partial", "Partially paid", "مسددة جزئياً"), ("paid", "Paid", "مسددة"), ("cancelled", "Cancelled", "ملغاة") }),
-        ("NATIONALITY", "Nationality", "الجنسية", new[] { ("AE", "Emirati", "إماراتي"), ("SA", "Saudi", "سعودي"), ("EG", "Egyptian", "مصري"), ("JO", "Jordanian", "أردني"), ("SY", "Syrian", "سوري"), ("LB", "Lebanese", "لبناني"), ("IN", "Indian", "هندي"), ("PK", "Pakistani", "باكستاني"), ("PH", "Filipino", "فلبيني"), ("GB", "British", "بريطاني"), ("US", "American", "أمريكي"), ("OTHER", "Other", "أخرى") }),
+        ("NATIONALITY", "Nationality", "الجنسية", Nationalities.All),   // full list (UAT-12-01)
     };
 
     public async Task SeedAsync()
@@ -100,6 +100,7 @@ public class DataSeeder
             await SeedTermTemplatesAsync();
             await SeedBilingualSupplyTermsAsync();
             await SeedCompanyPrintDefaultsAsync(companyId);
+            await SeedNotificationRulesAsync();
             _log.LogInformation("Seed completed.");
         }
         catch (Exception ex)
@@ -108,6 +109,29 @@ public class DataSeeder
             // Fail loudly: without seed data (lookups, roles, admin user) nobody can log in.
             throw new InvalidOperationException("Database seeding failed: " + (ex.InnerException?.Message ?? ex.Message), ex);
         }
+    }
+
+    /// <summary>
+    /// UAT-16: default roles per notification event, only on a database that has no rules yet
+    /// (afterwards Settings → Notifications is the source of truth, including "nobody").
+    /// </summary>
+    private async Task SeedNotificationRulesAsync()
+    {
+        if (await _db.NotificationRules.IgnoreQueryFilters().AnyAsync()) return;
+        var roles = await _db.Roles.ToDictionaryAsync(r => r.Code, r => r.Id);
+        var plan = new (string Event, string[] Roles)[]
+        {
+            (NotificationEvents.SrCreated, new[] { "ADMIN", "MANAGER" }),
+            (NotificationEvents.SrAssigned, new[] { "MANAGER" }),
+            (NotificationEvents.SrCompleted, new[] { "ADMIN", "MANAGER" }),
+            (NotificationEvents.RefillRequested, new[] { "ADMIN", "MANAGER" }),
+            (NotificationEvents.RefillAwaitingApproval, new[] { "ADMIN", "MANAGER" }),
+            (NotificationEvents.TankLow, new[] { "ADMIN", "MANAGER", "TECHNICIAN" }),
+        };
+        foreach (var (evt, codes) in plan)
+            foreach (var c in codes)
+                if (roles.TryGetValue(c, out var roleId)) _db.NotificationRules.Add(new NotificationRule { EventCode = evt, RoleId = roleId });
+        await _db.SaveChangesAsync();
     }
 
     private async Task SeedLookupsAsync()
@@ -127,7 +151,13 @@ public class DataSeeder
             foreach (var (code, ven, var) in vals)
             {
                 order += 10;
-                if (values.Any(v => v.LookupTypeId == type.Id && v.Code == code)) continue;
+                var existing = values.FirstOrDefault(v => v.LookupTypeId == type.Id && v.Code == code);
+                if (existing != null)
+                {
+                    // the nationality list is kept in its curated order (UAE / GCC first, A–Z, Other last)
+                    if (typeCode == "NATIONALITY" && existing.SortOrder != order) existing.SortOrder = order;
+                    continue;
+                }
                 _db.LookupValues.Add(new LookupValue { LookupTypeId = type.Id, Code = code, NameEn = ven, NameAr = var, SortOrder = order, IsActive = true });
             }
         }

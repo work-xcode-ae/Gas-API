@@ -163,6 +163,10 @@ public class ServiceRequestsController : ApiControllerBase
                 newValues: new { from = "pending", to = "in_progress", assignee, vendor });
         }
         await Db.SaveChangesAsync();
+        var where = b.NameAr ?? b.NameEn ?? b.Code;
+        await Notify(NotificationEvents.SrCreated, r, $"طلب خدمة جديد {r.RequestNo}", $"New service request {r.RequestNo}", where, b.NameEn ?? where);
+        if (r.AssignedTo != null)
+            await Notify(NotificationEvents.SrAssigned, r, $"أُسند إليك طلب الخدمة {r.RequestNo}", $"Service request {r.RequestNo} assigned to you", where, b.NameEn ?? where, r.AssignedTo);
         return CreatedAtAction(nameof(Get), new { id = r.Id }, new { r.Id, r.RequestNo });
     }
 
@@ -194,7 +198,20 @@ public class ServiceRequestsController : ApiControllerBase
         Activity.Log(Entity, r.Id, "assign", $"{r.RequestNo} assigned", r.BuildingId, r.BranchId,
             newValues: new { from = current, to, assignee, vendor, note = string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes.Trim() });
         await Db.SaveChangesAsync();
+        var bName = await Db.Buildings.Where(x => x.Id == r.BuildingId).Select(x => new { x.NameAr, x.NameEn, x.Code }).FirstOrDefaultAsync();
+        await Notify(NotificationEvents.SrAssigned, r, $"أُسند إليك طلب الخدمة {r.RequestNo}", $"Service request {r.RequestNo} assigned to you",
+            bName?.NameAr ?? bName?.NameEn ?? bName?.Code, bName?.NameEn ?? bName?.NameAr ?? bName?.Code, r.AssignedTo);
         return NoContent();
+    }
+
+    /// <summary>UAT-16: in-portal notification (role rules + direct recipient). Failures are logged, never thrown.</summary>
+    private async Task Notify(string evt, ServiceRequest r, string titleAr, string titleEn, string? whereAr, string? whereEn, long? direct = null)
+    {
+        var desc = r.Description is { Length: > 120 } d ? d[..120] + "…" : r.Description;
+        await HttpContext.RequestServices.GetRequiredService<NotificationService>().TryNotifyAsync(
+            HttpContext.RequestServices.GetRequiredService<ILogger<ServiceRequestsController>>(), evt,
+            new NotificationService.Content(titleAr, titleEn, $"{whereAr} — {desc}", $"{whereEn} — {desc}", $"/service-requests?id={r.Id}", Entity, r.Id),
+            r.BranchId, direct == null ? null : new long?[] { direct });
     }
 
     /// <summary>Change status: pending | in_progress | completed | cancelled (see <see cref="Transitions"/>).</summary>
@@ -214,6 +231,8 @@ public class ServiceRequestsController : ApiControllerBase
         Activity.Log(Entity, r.Id, "status_change", $"{r.RequestNo} → {to}", r.BuildingId, r.BranchId,
             oldValues: new { status = current }, newValues: new { from = current, to, note = string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes.Trim() });
         await Db.SaveChangesAsync();
+        if (to == "completed")
+            await Notify(NotificationEvents.SrCompleted, r, $"تم إنجاز طلب الخدمة {r.RequestNo}", $"Service request {r.RequestNo} completed", input.Notes ?? "", input.Notes ?? "", r.CreatedBy);
         return NoContent();
     }
 
@@ -258,6 +277,7 @@ public class ServiceRequestsController : ApiControllerBase
             newValues: new { from = current, to = "completed", note, completedAt = completedAt.ToString("o"), attachments = saved.Count.ToString() });
         await Db.SaveChangesAsync();
         await tx.CommitAsync();
+        await Notify(NotificationEvents.SrCompleted, r, $"تم إنجاز طلب الخدمة {r.RequestNo}", $"Service request {r.RequestNo} completed", note ?? "", note ?? "", r.CreatedBy);
         return NoContent();
     }
 

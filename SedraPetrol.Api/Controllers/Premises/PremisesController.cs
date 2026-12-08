@@ -805,10 +805,7 @@ public class PremisesController : ApiControllerBase
         if (o?.Party != null)
         {
             // a known Emirates ID / trade licence joins the existing party (no duplicates)
-            var eid = o.Party.EmiratesId?.Trim(); var tl = o.Party.TradeLicenseNo?.Trim();
-            var existing = await Db.Parties.Where(p => (eid != null && eid != "" && p.EmiratesId == eid) || (tl != null && tl != "" && p.TradeLicenseNo == tl))
-                .Select(p => (long?)p.Id).FirstOrDefaultAsync();
-            if (existing != null) return existing.Value;
+            // (CreateParty compares the keys without spaces / dashes)
             return (await PartiesController.CreateParty(Db, Lookups, Numbers, branchId, o.Party)).Id;
         }
         throw new AppException($"The {what} is required (choose a party or enter a new one).");

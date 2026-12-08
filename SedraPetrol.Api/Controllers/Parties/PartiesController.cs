@@ -84,7 +84,7 @@ public class PartiesController : CrudController<Party>
         await Lookups.ResolveAsync(LookupTypes.PartyType, e.PartyTypeId, null, true, "partyTypeId");
         e.AccountId = null;
         if (string.IsNullOrWhiteSpace(e.PartyCode)) e.PartyCode = await Numbers.NextAsync(NumberPrefixes.Party, yearly: false, padding: 6);
-        if (!string.IsNullOrWhiteSpace(e.EmiratesId) && await Db.Parties.AnyAsync(x => x.EmiratesId == e.EmiratesId.Trim()))
+        if (PartyKeys.Norm(e.EmiratesId) is { } eidKey && await Db.Parties.AnyAsync(PartyKeys.SameEid(eidKey)))
             throw new BusinessRuleException($"Emirates ID {e.EmiratesId} is already registered.");
     }
 
@@ -110,6 +110,11 @@ public class PartiesController : CrudController<Party>
     internal static async Task<Party> CreateParty(AppDbContext db, LookupService lookups, NumberingService numbers, long? branchId, BuildingsController.NewPartyInput i)
     {
         if (string.IsNullOrWhiteSpace(i.NameAr) && string.IsNullOrWhiteSpace(i.NameEn)) throw new AppException("Owner name is required.");
+        // UAT-15: a known Emirates ID / trade licence joins the existing party (one person or company = one party)
+        Party? known = null;
+        if (PartyKeys.Norm(i.EmiratesId) is { } eidKey) known = await db.Parties.FirstOrDefaultAsync(PartyKeys.SameEid(eidKey));
+        if (known == null && PartyKeys.Norm(i.TradeLicenseNo) is { } licKey) known = await db.Parties.FirstOrDefaultAsync(PartyKeys.SameLicence(licKey));
+        if (known != null) return known;
         var party = new Party
         {
             PartyCode = await numbers.NextAsync(NumberPrefixes.Party, yearly: false, padding: 6),

@@ -111,6 +111,7 @@ public class RefillRequestsController : ApiControllerBase
         await History(r, null, 0, "Refill requested");
         Activity.Log("refill_request", r.Id, "create", $"Refill {r.RequestNo} requested ({r.RequestedQtyLitres} L)", tank.BuildingId, tank.BranchId);
         await Db.SaveChangesAsync();
+        await NotifyRefill(NotificationEvents.RefillRequested, r, tank, $"طلب تعبئة جديد {r.RequestNo}", $"New refill request {r.RequestNo}");
         return CreatedAtAction(nameof(Get), new { id = r.Id }, new { r.Id, r.RequestNo });
     }
 
@@ -254,6 +255,22 @@ public class RefillRequestsController : ApiControllerBase
                    ?? (input.RefillDate is { } d
                        ? new DateTimeOffset(d.ToDateTime(TimeOnly.TryParse(input.RefillTime, out var tm) ? tm : TimeOnly.FromDateTime(DateTime.Now)), TimeZoneInfo.Local.GetUtcOffset(DateTime.Now))
                        : DateTimeOffset.UtcNow);
+        // UAT-19: a delivery cannot be dated before its own request, nor in the future
+        if (DateOnly.FromDateTime(when.LocalDateTime) < r.RequestDate)
+            throw new AppException($"The refill date ({when.LocalDateTime:yyyy-MM-dd}) cannot be before the request date ({r.RequestDate:yyyy-MM-dd}).");
+        if (when > DateTimeOffset.UtcNow.AddMinutes(5)) throw new AppException("The refill date cannot be in the future.");
+        // a refill timed before the tank's latest level reading would only go into the history and leave the current level
+        // unchanged — reject it with the time to use. The refill time is entered to the minute, so the same minute counts as after.
+        var latestLevel = await Db.TankLevelHistories.Where(h => h.TankId == tank.Id).MaxAsync(h => (DateTimeOffset?)h.EventDate);
+        if (latestLevel is { } last && when < last)
+        {
+            var lastMinute = new DateTimeOffset(last.Ticks - last.Ticks % TimeSpan.TicksPerMinute, last.Offset);
+            if (when < lastMinute)
+                throw new BusinessRuleException(
+                    $"The tank has a newer level reading ({last.ToLocalTime():yyyy-MM-dd HH:mm}) — enter the refill time after it. " +
+                    $"يوجد للخزان قراءة مستوى أحدث ({last.ToLocalTime():yyyy-MM-dd HH:mm}) — أدخل وقت التعبئة بعدها.", "refill_before_last_reading");
+            when = last.AddSeconds(1);   // same minute as the last reading: keep the order (refill after it)
+        }
         await using var tx = await Db.Database.BeginTransactionAsync();
         var refill = new TankRefill
         {
@@ -270,6 +287,7 @@ public class RefillRequestsController : ApiControllerBase
         // waiting for management approval
         await Advance(r, 7, "Waiting for management approval");
         await tx.CommitAsync();
+        await NotifyRefill(NotificationEvents.RefillAwaitingApproval, r, tank, $"التعبئة {r.RequestNo} بانتظار اعتماد الإدارة", $"Refill {r.RequestNo} awaits management approval");
         return Ok(await Get(id));
     }
 
@@ -313,6 +331,18 @@ public class RefillRequestsController : ApiControllerBase
         if (expectedStage != null && stage != expectedStage)
             throw new BusinessRuleException($"This step needs the request to be at stage {expectedStage}; it is at stage {stage}.");
         return (r, stage);
+    }
+
+    /// <summary>UAT-16: notify the roles chosen in Settings → Notifications. Failures are logged, never thrown.</summary>
+    private async Task NotifyRefill(string evt, RefillRequest r, Tank tank, string titleAr, string titleEn)
+    {
+        var b = await Db.Buildings.AsNoTracking().Where(x => x.Id == tank.BuildingId).Select(x => new { x.NameAr, x.NameEn, x.Code }).FirstOrDefaultAsync();
+        var whereAr = $"{b?.NameAr ?? b?.NameEn ?? b?.Code} — خزان {tank.TankNo}";
+        var whereEn = $"{b?.NameEn ?? b?.NameAr ?? b?.Code} — tank {tank.TankNo}";
+        await HttpContext.RequestServices.GetRequiredService<NotificationService>().TryNotifyAsync(
+            HttpContext.RequestServices.GetRequiredService<ILogger<RefillRequestsController>>(), evt,
+            new NotificationService.Content(titleAr, titleEn, $"{whereAr} — {r.RequestedQtyLitres:0.##} لتر", $"{whereEn} — {r.RequestedQtyLitres:0.##} L",
+                $"/buildings?open={tank.BuildingId}&tab=refill", "refill_request", r.Id), r.BranchId);
     }
 
     private async Task Advance(RefillRequest r, int to, string remarks)

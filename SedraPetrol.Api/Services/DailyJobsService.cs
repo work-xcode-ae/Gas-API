@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SedraPetrol.Api.Data;
+using SedraPetrol.Api.Domain.Entities;
 
 namespace SedraPetrol.Api.Services;
 
@@ -79,12 +80,33 @@ public class DailyJobsService : BackgroundService
         var statusTanks = await db.Tanks.Where(t => (t.StatusId == ok || t.StatusId == low) && t.CapacityLitres > 0).ToListAsync(ct);
         // judged on the gas in the tank now (last measurement − meter usage since); the measured level itself is not changed
         var est = await new TankLevelEstimator(db).ForTanksAsync(statusTanks.Select(t => t.Id), ct);
+        var turnedLow = new List<Tank>();
         foreach (var t in statusTanks)
         {
             var isLow = est.TryGetValue(t.Id, out var l) ? l.IsLow : (t.CurrentLevelLitres ?? 0) / t.CapacityLitres * 100 < TankRules.LowLevelPercent;
+            if (isLow && t.StatusId != low) turnedLow.Add(t);
             t.StatusId = isLow ? low : ok;
         }
         await db.SaveChangesAsync(ct);
+
+        // UAT-16: a tank that just became low notifies the roles of «tank.low» (once, on the change)
+        if (turnedLow.Count > 0)
+        {
+            var notifier = sp.GetRequiredService<NotificationService>();
+            var log = sp.GetRequiredService<ILogger<DailyJobsService>>();
+            var bIds = turnedLow.Where(t => t.BuildingId != null).Select(t => t.BuildingId!.Value).Distinct().ToList();
+            var names = await db.Buildings.AsNoTracking().Where(b => bIds.Contains(b.Id))
+                .Select(b => new { b.Id, b.NameAr, b.NameEn, b.Code }).ToDictionaryAsync(b => b.Id, ct);
+            foreach (var t in turnedLow)
+            {
+                names.TryGetValue(t.BuildingId ?? 0, out var b);
+                var pct = est.TryGetValue(t.Id, out var lv) && t.CapacityLitres > 0 ? lv.Now / t.CapacityLitres * 100 : (t.CurrentLevelLitres ?? 0) / t.CapacityLitres * 100;
+                await notifier.TryNotifyAsync(log, NotificationEvents.TankLow,
+                    new NotificationService.Content($"مستوى الخزان {t.TankNo} منخفض", $"Tank {t.TankNo} is low",
+                        $"{b?.NameAr ?? b?.NameEn ?? b?.Code} — {pct:0}%", $"{b?.NameEn ?? b?.NameAr ?? b?.Code} — {pct:0}%",
+                        $"/buildings?open={t.BuildingId}&tab=tanks", "tank", t.Id), t.BranchId);
+            }
+        }
 
         // 6. Owner billing: AMC instalments that reached their due date are invoiced and posted automatically
         try

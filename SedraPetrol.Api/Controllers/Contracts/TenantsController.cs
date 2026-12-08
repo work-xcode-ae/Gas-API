@@ -165,8 +165,8 @@ public class TenantsController : ApiControllerBase
 
         await using var tx = await Db.Database.BeginTransactionAsync();
         // the same person may already be in the system (owner, supplier, employee …): reuse the party, add the customer role
-        var eid = string.IsNullOrWhiteSpace(input.EmiratesId) ? null : input.EmiratesId.Trim();
-        var party = eid == null ? null : await Db.Parties.FirstOrDefaultAsync(p => p.EmiratesId == eid);
+        var eidKey = PartyKeys.Norm(input.EmiratesId);
+        var party = eidKey == null ? null : await Db.Parties.FirstOrDefaultAsync(PartyKeys.SameEid(eidKey));
         party ??= await Parties.NewAsync(branchId, new PartyService.PartyInput { NameAr = input.NameAr, NameEn = input.NameEn });
         var t = new Tenant { Party = party, BranchId = branchId, IsActive = true };
         await Apply(t, input);
@@ -290,8 +290,9 @@ public class TenantsController : ApiControllerBase
     /// <summary>One customer per person: the Emirates ID may belong to an owner / supplier / employee, but not to another customer.</summary>
     private async Task CheckEmiratesId(string? eid, long? exceptId)
     {
-        if (string.IsNullOrWhiteSpace(eid)) return;
-        var code = await Db.Tenants.Where(t => t.Party!.EmiratesId == eid.Trim() && t.Id != exceptId).Select(t => t.Party!.PartyCode).FirstOrDefaultAsync();
+        if (PartyKeys.Norm(eid) is not { } key) return;
+        var code = await Db.Tenants.Where(t => t.Id != exceptId && t.Party!.EmiratesId != null && t.Party.EmiratesId.Replace("-", "").Replace(" ", "") == key)
+            .Select(t => t.Party!.PartyCode).FirstOrDefaultAsync();
         if (code != null) throw new BusinessRuleException($"A customer with Emirates ID {eid} already exists ({code}).");
     }
 
