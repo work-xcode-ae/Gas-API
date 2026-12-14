@@ -89,7 +89,13 @@ public class DailyJobsService : BackgroundService
         }
         await db.SaveChangesAsync(ct);
 
-        // UAT-16: a tank that just became low notifies the roles of «tank.low» (once, on the change)
+        // UAT-16: a tank that just became low notifies the roles of «tank.low» (once, on the change).
+        // UAT R2-04.1: Bin Sidra building tanks are alerted by RefillAlertService instead, only while NOC + Istifa are valid.
+        if (turnedLow.Count > 0)
+        {
+            var gated = await sp.GetRequiredService<RefillAlertService>().GatedTankIdsAsync(turnedLow.Select(t => t.Id), ct);
+            turnedLow.RemoveAll(t => gated.Contains(t.Id));
+        }
         if (turnedLow.Count > 0)
         {
             var notifier = sp.GetRequiredService<NotificationService>();

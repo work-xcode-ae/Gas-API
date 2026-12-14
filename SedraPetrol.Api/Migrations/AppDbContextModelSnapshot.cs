@@ -3335,6 +3335,149 @@ namespace SedraPetrol.Api.Migrations
                     b.ToTable("fiscal_period");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.GasStation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("address");
+
+                    b.Property<long>("BranchId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("branch_id");
+
+                    b.Property<long?>("CityId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("city_id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("code");
+
+                    b.Property<string>("ContactName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("contact_name");
+
+                    b.Property<string>("ContactPhone")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("contact_phone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("NameAr")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("name_ar");
+
+                    b.Property<string>("NameEn")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("name_en");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("notes");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("CityId");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("ux_gas_station_code");
+
+                    b.ToTable("gas_station");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.GasStationTank", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<long>("GasStationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("gas_station_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<long>("TankId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("tank_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GasStationId")
+                        .HasDatabaseName("ix_gas_station_tank_station");
+
+                    b.HasIndex("TankId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_gas_station_tank_tank")
+                        .HasFilter("[is_deleted] = 0");
+
+                    b.ToTable("gas_station_tank");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.GasType", b =>
                 {
                     b.Property<long>("Id")
@@ -5647,6 +5790,125 @@ namespace SedraPetrol.Api.Migrations
                     b.ToTable("premises_tank");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.RefillAlert", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long?>("BranchId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("branch_id");
+
+                    b.Property<long?>("BuildingId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("building_id");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("checked_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset>("DetectedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("detected_at");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<DateOnly?>("IstifaExpiry")
+                        .HasColumnType("date")
+                        .HasColumnName("istifa_expiry");
+
+                    b.Property<bool>("IstifaValid")
+                        .HasColumnType("bit")
+                        .HasColumnName("istifa_valid");
+
+                    b.Property<decimal?>("LevelLitres")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("decimal(14,3)")
+                        .HasColumnName("level_litres");
+
+                    b.Property<decimal?>("LevelPct")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)")
+                        .HasColumnName("level_pct");
+
+                    b.Property<DateOnly?>("NocExpiry")
+                        .HasColumnType("date")
+                        .HasColumnName("noc_expiry");
+
+                    b.Property<bool>("NocValid")
+                        .HasColumnType("bit")
+                        .HasColumnName("noc_valid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("reason");
+
+                    b.Property<long?>("RefillRequestId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("refill_request_id");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("resolution");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("resolved_at");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("sent_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<long>("TankId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("tank_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BuildingId")
+                        .HasDatabaseName("ix_refill_alert_building");
+
+                    b.HasIndex("Status", "SentAt")
+                        .HasDatabaseName("ix_refill_alert_status_sent");
+
+                    b.HasIndex("TankId", "ResolvedAt")
+                        .HasDatabaseName("ix_refill_alert_tank_open");
+
+                    b.ToTable("refill_alert");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.RefillCollection", b =>
                 {
                     b.Property<long>("Id")
@@ -5927,6 +6189,14 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("nvarchar(30)")
                         .HasColumnName("request_no");
 
+                    b.Property<string>("RequestType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("building")
+                        .HasColumnName("request_type");
+
                     b.Property<long?>("RequestedBy")
                         .HasColumnType("bigint")
                         .HasColumnName("requested_by");
@@ -5965,6 +6235,9 @@ namespace SedraPetrol.Api.Migrations
                     b.HasIndex("RequestNo")
                         .IsUnique()
                         .HasDatabaseName("ux_refill_request_request_no");
+
+                    b.HasIndex("RequestType")
+                        .HasDatabaseName("ix_refill_request_type");
 
                     b.HasIndex("RequestedBy");
 
@@ -8940,6 +9213,43 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("Company");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.GasStation", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.City", "City")
+                        .WithMany()
+                        .HasForeignKey("CityId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("City");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.GasStationTank", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.GasStation", "GasStation")
+                        .WithMany()
+                        .HasForeignKey("GasStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Tank", "Tank")
+                        .WithMany()
+                        .HasForeignKey("TankId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GasStation");
+
+                    b.Navigation("Tank");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.Invoice", b =>
                 {
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Branch", "Branch")
@@ -9673,6 +9983,17 @@ namespace SedraPetrol.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Premises");
+
+                    b.Navigation("Tank");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.RefillAlert", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Tank", "Tank")
+                        .WithMany()
+                        .HasForeignKey("TankId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Tank");
                 });

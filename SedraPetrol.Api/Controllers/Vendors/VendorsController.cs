@@ -14,10 +14,12 @@ public class VendorsController : CrudController<Vendor>
 {
     /// <summary>Vendors for dropdowns, optionally filtered by type code (gas_supplier, maintenance_vendor ...).</summary>
     [HttpGet("options")]
-    public async Task<IActionResult> Options([FromQuery] string? type)
+    public async Task<IActionResult> Options([FromQuery] string? type, [FromQuery] string? excludeType = null)
     {
         var typeId = await Lookups.IdOrNullAsync(LookupTypes.VendorType, type);
-        var rows = await Db.Vendors.AsNoTracking().Where(v => v.IsActive && (type == null || v.VendorTypeId == typeId))
+        // UAT R2-04.2: the gas supplier list leaves out third-party refill companies (excludeType=refill_contractor)
+        var excludeId = await Lookups.IdOrNullAsync(LookupTypes.VendorType, excludeType);
+        var rows = await Db.Vendors.AsNoTracking().Where(v => v.IsActive && (type == null || v.VendorTypeId == typeId) && (excludeType == null || v.VendorTypeId != excludeId))
             .OrderBy(v => v.Party!.NameAr).Select(v => new { v.Id, Code = v.Party!.PartyCode, v.Party!.NameEn, v.Party!.NameAr, v.Party!.Phone, v.Party!.Email }).ToListAsync();
         return Ok(rows.Select(v => new { v.Id, v.Code, name = Loc(v.NameEn, v.NameAr), v.Phone, v.Email }));
     }

@@ -13,7 +13,8 @@ public class LookupsController : ApiControllerBase
 {
     /// <summary>All lookup values grouped by type code: { "UNIT_TYPE": [{id, code, label, nameEn, nameAr}], ... }.</summary>
     [HttpGet]
-    [ResponseCache(Duration = 60)]
+    // UAT R2-03: labels depend on Accept-Language, so the browser must keep one cached copy per language
+    [ResponseCache(Duration = 60, VaryByHeader = "Accept-Language")]
     public async Task<IActionResult> All([FromQuery] bool includeInactive = false)
     {
         var all = await Lookups.AllAsync();

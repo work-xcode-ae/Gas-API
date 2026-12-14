@@ -14,7 +14,8 @@ public static class NumberPrefixes
         Refill = "RFR", ServiceRequest = "SR", Amc = "AMC", Journal = "JE", PurchaseOrder = "PO",
         VendorPayment = "VP", MeterService = "MS", Visit = "MV", Meter = "M", Vendor = "V",
         ReceiptVoucher = "RV", PaymentVoucher = "PV",
-        CreditNote = "CN", CustomerRefund = "RF", Party = "P";
+        CreditNote = "CN", CustomerRefund = "RF", Party = "P",
+        GasStation = "GS";
 }
 
 /// <summary>

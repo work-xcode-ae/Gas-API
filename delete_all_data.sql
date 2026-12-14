@@ -63,7 +63,10 @@ DELETE FROM dbo.[meter_reading];
 DELETE FROM dbo.[refill_request];
 DELETE FROM dbo.[vendor_contact];
 DELETE FROM dbo.[asset_meter];
+IF OBJECT_ID(N'dbo.refill_alert') IS NOT NULL DELETE FROM dbo.[refill_alert];      -- UAT R2-04
+IF OBJECT_ID(N'dbo.gas_station_tank') IS NOT NULL DELETE FROM dbo.[gas_station_tank];  -- UAT R2-04
 DELETE FROM dbo.[asset_tank];
+IF OBJECT_ID(N'dbo.gas_station') IS NOT NULL DELETE FROM dbo.[gas_station];        -- UAT R2-04 (after its tanks)
 DELETE FROM dbo.[contract_supply_spec];
 DELETE FROM dbo.[driver];
 DELETE FROM dbo.[invoice];

@@ -431,6 +431,7 @@ public class CdCertificatesController : ApiControllerBase
         await Db.SaveChangesAsync();
         Activity.Log("cd_certificate", c.Id, "create", $"Civil Defense certificate {c.CertificateNo} added", b.Id, b.BranchId);
         await Db.SaveChangesAsync();
+        await RecheckRefillAlerts(b.Id);
         return CreatedAtAction(nameof(Get), new { id = c.Id }, new { c.Id });
     }
 
@@ -441,6 +442,7 @@ public class CdCertificatesController : ApiControllerBase
         EnsureBranchAccess(c.BranchId);
         await Apply(c, input);
         await Db.SaveChangesAsync();
+        await RecheckRefillAlerts(c.BuildingId);
         return NoContent();
     }
 
@@ -450,8 +452,13 @@ public class CdCertificatesController : ApiControllerBase
         var c = await Db.CdCertificates.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("CdCertificate", id);
         Db.CdCertificates.Remove(c);
         await Db.SaveChangesAsync();
+        await RecheckRefillAlerts(c.BuildingId);
         return NoContent();
     }
+
+    /// <summary>UAT R2-04.1: a NOC / Istifa change can release (or hold) the building's refill alerts — check them now.</summary>
+    private Task RecheckRefillAlerts(long buildingId) =>
+        HttpContext.RequestServices.GetRequiredService<RefillAlertService>().TryEvaluateAsync(null, new[] { buildingId });
 
     /// <summary>Start a renewal (certificate status → renewal_in_progress).</summary>
     [HttpPost("{id:long}/renewals")]
@@ -520,6 +527,7 @@ public class CdCertificatesController : ApiControllerBase
             r.StatusId = await LkId(LookupTypes.CdRenewalStatus, "completed"); r.Remarks = input.Remarks ?? r.Remarks;
             Activity.Log("cd_certificate", old.Id, "update", $"Civil Defense certificate {input.CertificateNo} issued until {input.NewExpiryDate:yyyy-MM-dd}", old.BuildingId, old.BranchId);
             await Db.SaveChangesAsync();
+            await RecheckRefillAlerts(old.BuildingId);
             return Ok(new { old.Id });
         }
         await using var tx = await Db.Database.BeginTransactionAsync();
@@ -537,6 +545,7 @@ public class CdCertificatesController : ApiControllerBase
         Activity.Log("cd_certificate", cert.Id, "create", $"Civil Defense certificate renewed until {input.NewExpiryDate:yyyy-MM-dd}", old.BuildingId, old.BranchId);
         await Db.SaveChangesAsync();
         await tx.CommitAsync();
+        await RecheckRefillAlerts(old.BuildingId);
         return Ok(new { cert.Id });
     }
 

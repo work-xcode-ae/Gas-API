@@ -36,12 +36,14 @@ public class TanksController : ApiControllerBase
             query = query.Where(t => lowIds.Contains(t.Id));
         }
         if (!string.IsNullOrWhiteSpace(q.Search)) query = query.Where(t => t.TankNo.Contains(q.Search) || t.Building!.Code.Contains(q.Search) || (t.Building.NameAr ?? "").Contains(q.Search));
+        // a cancelled request is not open (it has no completed_at either)
+        var cancelledId = await Lookups.IdOrNullAsync(LookupTypes.RefillStatus, "cancelled");
         var page = await query.OrderBy(t => t.BuildingId).ThenBy(t => t.TankNo)
             .Select(t => new
             {
                 Tank = t, t.GasType, BuildingCode = t.Building!.Code, t.Building.NameEn, t.Building.NameAr,
                 LastRefill = Db.TankRefills.Where(r => r.TankId == t.Id).Max(r => (DateTimeOffset?)r.RefillDatetime),
-                OpenRequest = Db.RefillRequests.Where(r => r.TankId == t.Id && r.CompletedAt == null).OrderByDescending(r => r.Id).Select(r => r.RequestNo).FirstOrDefault(),
+                OpenRequest = Db.RefillRequests.Where(r => r.TankId == t.Id && r.CompletedAt == null && r.StatusId != cancelledId).OrderByDescending(r => r.Id).Select(r => r.RequestNo).FirstOrDefault(),
             }).ToPagedAsync(q, ct);
         var levels = await estimator.ForTanksAsync(page.Items.Select(x => x.Tank.Id), ct);
         var items = page.Items.Select(x =>
@@ -131,6 +133,8 @@ public class TanksController : ApiControllerBase
         if (input.EventType == "refill") throw new AppException("Refills are recorded through the refill workflow.");
         await RecordLevel(Db, Lookups, t, input.LevelLitres, input.EventType ?? "manual_reading", input.EventDate ?? DateTimeOffset.UtcNow, input.Notes, null, input.ReadBy);
         await Db.SaveChangesAsync();
+        // UAT R2-04.1: a new reading may make the tank need refilling — check the refill alert now (NOC + Istifa gate)
+        await HttpContext.RequestServices.GetRequiredService<RefillAlertService>().TryEvaluateAsync(new[] { t.Id });
         return Ok(new { t.Id, t.CurrentLevelLitres });
     }
 

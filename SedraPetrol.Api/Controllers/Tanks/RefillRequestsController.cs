@@ -12,6 +12,8 @@ namespace SedraPetrol.Api.Controllers;
 /// 0 request → 1 purchase order → 2 supplier payment → 3 collection → 4 purchase invoice
 /// → 5 delivery schedule (+ Civil Defense) → 6 tank refill → 7 management approval → 8 completed.
 /// Every step writes refill_stage_history.
+/// UAT R2-04: request_type building (Bin Sidra, gas supplier) | third_party (a third-party company refills a building tank
+/// on behalf of Bin Sidra: stage 1 selects the company instead of the supplier) | supplier (a gas supplier refills a gas station tank).
 /// </summary>
 [Route("api/refill-requests")]
 [PermissionModule("tanks")]
@@ -21,7 +23,7 @@ public class RefillRequestsController : ApiControllerBase
         { "requested", "po_issued", "paid", "collecting", "invoiced", "scheduled", "delivering", "pending_approval", "completed" };
 
     // ------------------------------------------------------------------ inputs
-    public record CreateInput(long TankId, decimal RequestedQty, string? Priority, DateOnly? RequestDate, string? Notes);
+    public record CreateInput(long TankId, decimal RequestedQty, string? Priority, DateOnly? RequestDate, string? Notes, string? Type = null);
     public record PoInput(long VendorId, string? PoNumber, DateOnly? PoDate, decimal? Qty, decimal UnitPrice, string? Notes);
     public record PaymentInput(decimal Amount, DateOnly? Date, string? Method, string? Reference, string? Notes);
     public record CollectionInput(long? VehicleId, string? TankerPlate, long? DriverId, string? DriverName, DateTimeOffset? CollectionDate,
@@ -38,10 +40,13 @@ public class RefillRequestsController : ApiControllerBase
     /// <summary>Refill requests (RefillRequestItem shape incl. stageData). Filters: buildingId, tankId, status, stage, openOnly.</summary>
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] PageQuery q, [FromQuery] long? buildingId, [FromQuery] long? tankId, [FromQuery] long? branchId,
-        [FromQuery] string? status, [FromQuery] int? stage, [FromQuery] bool openOnly = false, CancellationToken ct = default)
+        [FromQuery] string? status, [FromQuery] int? stage, [FromQuery] bool openOnly = false,
+        [FromQuery] string? type = null, [FromQuery] long? gasStationId = null, CancellationToken ct = default)
     {
         await LoadLookups();
         var query = Db.RefillRequests.AsNoTracking().Where(r => Me.IsAdmin || Me.BranchIds.Count == 0 || Me.BranchIds.Contains(r.BranchId));
+        if (!string.IsNullOrEmpty(type)) query = query.Where(r => r.RequestType == type);
+        if (gasStationId != null) query = query.Where(r => Db.GasStationTanks.Any(l => l.TankId == r.TankId && l.GasStationId == gasStationId));
         if (tankId != null) query = query.Where(r => r.TankId == tankId);
         if (branchId != null) query = query.Where(r => r.BranchId == branchId);
         if (buildingId != null) query = query.Where(r => r.Tank!.BuildingId == buildingId);
@@ -52,7 +57,10 @@ public class RefillRequestsController : ApiControllerBase
             var done = new[] { await Lookups.IdOrNullAsync(LookupTypes.RefillStatus, "completed"), await Lookups.IdOrNullAsync(LookupTypes.RefillStatus, "cancelled") };
             query = query.Where(r => !done.Contains(r.StatusId));
         }
-        if (!string.IsNullOrWhiteSpace(q.Search)) query = query.Where(r => r.RequestNo.Contains(q.Search) || r.Tank!.Building!.Code.Contains(q.Search));
+        if (!string.IsNullOrWhiteSpace(q.Search)) query = query.Where(r => r.RequestNo.Contains(q.Search) || r.Tank!.Building!.Code.Contains(q.Search)
+            || (r.Tank.Building.NameAr ?? "").Contains(q.Search) || (r.Tank.Building.NameEn ?? "").Contains(q.Search)
+            || Db.GasStationTanks.Any(l => l.TankId == r.TankId && (l.GasStation!.Code.Contains(q.Search) || (l.GasStation.NameAr ?? "").Contains(q.Search) || (l.GasStation.NameEn ?? "").Contains(q.Search)))
+            || Db.RefillPos.Any(p => p.RefillRequestId == r.Id && ((p.Vendor!.Party!.NameAr ?? "").Contains(q.Search) || (p.Vendor.Party!.NameEn ?? "").Contains(q.Search))));
         var page = await query.OrderByDescending(r => r.RequestDate).ThenByDescending(r => r.Id).ToPagedAsync(q, ct);
         var dtos = await BuildDtos(page.Items);
         return Ok(new PagedResult<object>(dtos, page.Total, page.Page, page.PageSize));
@@ -91,6 +99,13 @@ public class RefillRequestsController : ApiControllerBase
         var cancelled = await Lookups.IdOrNullAsync(LookupTypes.RefillStatus, "cancelled");
         if (await Db.RefillRequests.AnyAsync(r => r.TankId == tank.Id && r.StatusId != completed && r.StatusId != cancelled))
             throw new BusinessRuleException("This tank already has an open refill request.");
+        // UAT R2-04: the workflow follows the tank — gas station tanks get supplier requests, building tanks Bin Sidra or third-party ones
+        var stationId = await Db.GasStationTanks.Where(l => l.TankId == tank.Id).Select(l => (long?)l.GasStationId).FirstOrDefaultAsync();
+        var type = string.IsNullOrWhiteSpace(input.Type) ? (stationId != null ? RefillRequestTypes.Supplier : RefillRequestTypes.Building) : input.Type.Trim().ToLowerInvariant();
+        if (!RefillRequestTypes.All.Contains(type)) throw new AppException($"Unknown refill request type '{input.Type}' (building, third_party, supplier).");
+        if (type == RefillRequestTypes.Supplier && stationId == null) throw new BusinessRuleException("Supplier refill requests are for gas station tanks only.");
+        if (type != RefillRequestTypes.Supplier && stationId != null) throw new BusinessRuleException("A gas station tank is refilled through a supplier refill request.");
+        if (type == RefillRequestTypes.ThirdParty && tank.BuildingId == null) throw new BusinessRuleException("Third-party refills are for building tanks.");
 
         var r = new RefillRequest
         {
@@ -105,6 +120,7 @@ public class RefillRequestsController : ApiControllerBase
             CurrentStageId = await LkId(LookupTypes.RefillStage, "0"),
             StatusId = await LkId(LookupTypes.RefillStatus, "requested"),
             Notes = input.Notes,
+            RequestType = type,
         };
         Db.RefillRequests.Add(r);
         await Db.SaveChangesAsync();
@@ -112,6 +128,8 @@ public class RefillRequestsController : ApiControllerBase
         Activity.Log("refill_request", r.Id, "create", $"Refill {r.RequestNo} requested ({r.RequestedQtyLitres} L)", tank.BuildingId, tank.BranchId);
         await Db.SaveChangesAsync();
         await NotifyRefill(NotificationEvents.RefillRequested, r, tank, $"طلب تعبئة جديد {r.RequestNo}", $"New refill request {r.RequestNo}");
+        // the open refill alert of this tank (if any) is closed: the refill is under way
+        await HttpContext.RequestServices.GetRequiredService<RefillAlertService>().TryEvaluateAsync(new[] { tank.Id });
         return CreatedAtAction(nameof(Get), new { id = r.Id }, new { r.Id, r.RequestNo });
     }
 
@@ -123,6 +141,12 @@ public class RefillRequestsController : ApiControllerBase
         var (r, _) = await Load(id, expectedStage: 0);
         var vendor = await Db.Vendors.FirstOrDefaultAsync(v => v.Id == input.VendorId) ?? throw new NotFoundException("Vendor", input.VendorId);
         if (vendor.Party!.PartyCode is "OWN-COMPANY" or "CIVIL-DEFENSE") throw new BusinessRuleException("The gas supplier must be a third-party vendor.");
+        // UAT R2-04.2: a third-party request is placed with a third-party refill company; the other workflows with a gas supplier
+        var isCompany = Code(vendor.VendorTypeId) == "refill_contractor";
+        if (r.RequestType == RefillRequestTypes.ThirdParty && !isCompany)
+            throw new BusinessRuleException("Select a third-party refill company for this request.");
+        if (r.RequestType != RefillRequestTypes.ThirdParty && isCompany)
+            throw new BusinessRuleException("A third-party refill company can only be selected on a third-party refill request.");
         var qty = input.Qty ?? r.RequestedQtyLitres;
         if (qty <= 0 || input.UnitPrice < 0) throw new AppException("Quantity and unit price must be positive.");
         Db.RefillPos.Add(new RefillPo
@@ -336,13 +360,16 @@ public class RefillRequestsController : ApiControllerBase
     /// <summary>UAT-16: notify the roles chosen in Settings → Notifications. Failures are logged, never thrown.</summary>
     private async Task NotifyRefill(string evt, RefillRequest r, Tank tank, string titleAr, string titleEn)
     {
-        var b = await Db.Buildings.AsNoTracking().Where(x => x.Id == tank.BuildingId).Select(x => new { x.NameAr, x.NameEn, x.Code }).FirstOrDefaultAsync();
+        var b = await Db.Buildings.AsNoTracking().Where(x => x.Id == tank.BuildingId).Select(x => new { x.NameAr, x.NameEn, x.Code }).FirstOrDefaultAsync()
+                ?? await Db.GasStationTanks.AsNoTracking().Where(l => l.TankId == tank.Id).Select(l => new { l.GasStation!.NameAr, l.GasStation.NameEn, l.GasStation.Code }).FirstOrDefaultAsync();
         var whereAr = $"{b?.NameAr ?? b?.NameEn ?? b?.Code} — خزان {tank.TankNo}";
         var whereEn = $"{b?.NameEn ?? b?.NameAr ?? b?.Code} — tank {tank.TankNo}";
+        // building tanks open the building's refill tab; other sites (gas stations, restaurants) open the request in Refilling Requests
+        var link = tank.BuildingId != null ? $"/buildings?open={tank.BuildingId}&tab=refill" : $"/refilling-requests?open={r.Id}";
         await HttpContext.RequestServices.GetRequiredService<NotificationService>().TryNotifyAsync(
             HttpContext.RequestServices.GetRequiredService<ILogger<RefillRequestsController>>(), evt,
             new NotificationService.Content(titleAr, titleEn, $"{whereAr} — {r.RequestedQtyLitres:0.##} لتر", $"{whereEn} — {r.RequestedQtyLitres:0.##} L",
-                $"/buildings?open={tank.BuildingId}&tab=refill", "refill_request", r.Id), r.BranchId);
+                link, "refill_request", r.Id), r.BranchId);
     }
 
     private async Task Advance(RefillRequest r, int to, string remarks)
@@ -410,6 +437,8 @@ public class RefillRequestsController : ApiControllerBase
             .Select(t => new { t.Id, t.TankNo, t.CapacityLitres, t.CurrentLevelLitres, t.BuildingId, BCode = t.Building!.Code, t.Building.NameEn, t.Building.NameAr, Gas = t.GasType!.Code })
             .ToDictionaryAsync(t => t.Id);
         var levels = await HttpContext.RequestServices.GetRequiredService<TankLevelEstimator>().ForTanksAsync(tankIds);
+        var stations = await Db.GasStationTanks.AsNoTracking().Where(l => tankIds.Contains(l.TankId))
+            .Select(l => new { l.TankId, l.GasStationId, l.GasStation!.Code, l.GasStation.NameEn, l.GasStation.NameAr }).ToDictionaryAsync(l => l.TankId);
         var userIds = list.Select(r => r.RequestedBy).Concat(list.Select(r => r.ApprovedBy)).Where(x => x != null).Select(x => x!.Value).Distinct().ToList();
         var users = await Db.AppUsers.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => Loc(u.NameEn, u.NameAr));
         var pos = await Db.RefillPos.AsNoTracking().Where(p => ids.Contains(p.RefillRequestId))
@@ -442,12 +471,15 @@ public class RefillRequestsController : ApiControllerBase
             var level = levels.GetValueOrDefault(r.TankId)?.Now ?? t?.CurrentLevelLitres ?? 0;
             pos.TryGetValue(r.Id, out var po); pays.TryGetValue(r.Id, out var pay); cols.TryGetValue(r.Id, out var col);
             bills.TryGetValue(r.Id, out var bill); schedules.TryGetValue(r.Id, out var sch); refills.TryGetValue(r.Id, out var rf);
+            stations.TryGetValue(r.TankId, out var st);
             return (object)new
             {
                 r.Id, r.RequestNo, stage, status = Code(r.StatusId), statusLabel = Label(r.StatusId), priority = Code(r.PriorityId),
                 r.RequestDate, requestedById = r.RequestedBy, requestedBy = r.RequestedBy == null ? null : users.GetValueOrDefault(r.RequestedBy.Value),
                 tankId = r.TankId, tank = t?.TankNo, tankLabel = t == null ? null : $"{t.TankNo} – {t.Gas} ({t.CapacityLitres:0} L)",
-                buildingId = t?.BuildingId, buildingCode = t?.BCode, building = t == null ? null : Loc(t.NameEn, t.NameAr),
+                buildingId = t?.BuildingId, buildingCode = t?.BCode, building = t?.BuildingId == null ? null : Loc(t.NameEn, t.NameAr),
+                requestType = r.RequestType, gasStationId = st?.GasStationId, gasStationCode = st?.Code, gasStation = st == null ? null : Loc(st.NameEn, st.NameAr),
+                company = po == null ? null : Loc(po.NameEn, po.NameAr),
                 requestedQty = r.RequestedQtyLitres, quantityUnit = "L", levelAtRequest = r.LevelAtRequestLitres,
                 currentLevel = level, capacity = cap, levelPct = cap > 0 ? Math.Round(level / cap * 100, 1) : 0, r.Notes,
                 completedDate = r.CompletedAt, deliveredQty = rf?.DeliveredQtyLitres, newTankLevel = rf?.LevelAfterLitres,

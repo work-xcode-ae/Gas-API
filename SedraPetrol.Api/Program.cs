@@ -41,7 +41,9 @@ builder.Services.AddScoped<FileStorageService>();
 builder.Services.AddScoped<DataSeeder>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<RefreshTokenService>();
+builder.Services.AddScoped<RefillAlertService>();
 builder.Services.AddHostedService<DailyJobsService>();
+builder.Services.AddHostedService<RefillAlertJob>();   // UAT R2-04.1: refill alerts gated on NOC + Istifa, every 15 min
 builder.Services.AddPremisesModule();   // Restaurants & Villas (additive module)
 builder.Services.Configure<JwtOptions>(cfg.GetSection("Jwt"));
 builder.Services.Configure<StorageOptions>(cfg.GetSection("Storage"));

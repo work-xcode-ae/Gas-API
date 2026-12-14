@@ -58,6 +58,15 @@ public partial class RefillRequest : AuditableEntity
     [Column("notes")]
     public string? Notes { get; set; }
 
+    /// <summary>
+    /// UAT R2-04: building (Bin Sidra refills a building tank through a gas supplier) | third_party (a third-party company
+    /// refills a building tank on behalf of Bin Sidra) | supplier (a gas supplier refills a gas station tank).
+    /// </summary>
+    [Column("request_type")]
+    [MaxLength(20)]
+    [Required]
+    public string RequestType { get; set; } = RefillRequestTypes.Building;
+
     // ---- navigation properties (not serialized) ----
     [ForeignKey(nameof(BranchId)), JsonIgnore]
     public Branch? Branch { get; set; }
@@ -79,4 +88,11 @@ public partial class RefillRequest : AuditableEntity
 
     [ForeignKey(nameof(ApprovedBy)), JsonIgnore]
     public AppUser? ApprovedByUser { get; set; }
+}
+
+/// <summary>UAT R2-04: the three refill workflows listed together in Refilling Requests.</summary>
+public static class RefillRequestTypes
+{
+    public const string Building = "building", ThirdParty = "third_party", Supplier = "supplier";
+    public static readonly string[] All = { Building, ThirdParty, Supplier };
 }

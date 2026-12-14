@@ -12,6 +12,9 @@ public static class ContactValidation
     private static readonly Regex PhoneChars = new(@"^\+?[\d\s\-().]+$", RegexOptions.Compiled);
     private static readonly Regex UaeRest = new(@"^[1-9]\d{7,8}$", RegexOptions.Compiled);
     private static readonly Regex UaeLocal = new(@"^0[1-9]\d{7,8}$", RegexOptions.Compiled);
+    // UAT R2-01: UAE mobiles (5X) are 9 digits after 971, 10 digits locally (05X XXX XXXX)
+    private static readonly Regex UaeMobileRest = new(@"^5\d{8}$", RegexOptions.Compiled);
+    private static readonly Regex UaeMobileLocal = new(@"^05\d{8}$", RegexOptions.Compiled);
     private static readonly Regex EidChars = new(@"^[\d\s-]+$", RegexOptions.Compiled);
     private static readonly Regex IbanShape = new(@"^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$", RegexOptions.Compiled);
     private static readonly Regex AeIban = new(@"^AE\d{21}$", RegexOptions.Compiled);
@@ -29,6 +32,8 @@ public static class ContactValidation
         if (uae)
         {
             var rest = d.StartsWith("00971") ? d[5..] : d[3..];
+            if (rest.StartsWith('5'))
+                return UaeMobileRest.IsMatch(rest) ? null : $"Phone '{raw}' is not a valid UAE mobile number (9 digits after +971, e.g. +971 50 123 4567).";
             return UaeRest.IsMatch(rest) ? null : $"Phone '{raw}' is not a valid UAE number (e.g. +971 50 123 4567).";
         }
         if (plus || d.StartsWith("00"))
@@ -36,6 +41,8 @@ public static class ContactValidation
             var n = d.StartsWith("00") ? d[2..] : d;
             return n.Length is >= 8 and <= 15 ? null : $"Phone '{raw}' is not a valid international number.";
         }
+        if (d.StartsWith("05"))
+            return UaeMobileLocal.IsMatch(d) ? null : $"Phone '{raw}' is not a valid UAE mobile number (10 digits, e.g. 050 123 4567).";
         return UaeLocal.IsMatch(d) ? null : $"Phone '{raw}' is not valid (e.g. 050 123 4567 or +971 50 123 4567).";
     }
 

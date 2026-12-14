@@ -148,6 +148,7 @@ public partial class AppDbContext : DbContext
         ConfigureAssets(modelBuilder);
         ConfigureIndexes(modelBuilder);
         ConfigurePremises(modelBuilder);   // Restaurants & Villas (new tables only) — see AppDbContext.Premises.cs
+        ConfigureRefilling(modelBuilder);  // UAT R2-04 Refilling Requests (new tables + refill_request.request_type) — see AppDbContext.Refilling.cs
         // Note: non-nullable defaults (is_active = true, vat_rate = 5 ...) are set by property initialisers
         // in the entity classes. A database DEFAULT on a bool would make EF skip an explicit "false" on insert.
     }
