@@ -133,12 +133,43 @@ public class RefillRequestsController : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { id = r.Id }, new { r.Id, r.RequestNo });
     }
 
+    public record UpdateInput(decimal RequestedQty, string? Priority, string? Notes, string? Type);
+
+    /// <summary>Change the quantity, priority, notes or who refills (Bin Sidra / third-party company) before the purchase order — used mostly on automatic requests.</summary>
+    [HttpPut("{id:long}")]
+    public async Task<IActionResult> Update(long id, [FromBody] UpdateInput input)
+    {
+        var (r, _) = await Load(id, expectedStage: 0);
+        var tank = await Db.Tanks.FirstAsync(t => t.Id == r.TankId);
+        if (input.RequestedQty <= 0) throw new AppException("Requested quantity must be greater than zero.");
+        var now = (await HttpContext.RequestServices.GetRequiredService<TankLevelEstimator>().ForTanksAsync(new[] { tank.Id })).GetValueOrDefault(tank.Id)?.Now ?? (tank.CurrentLevelLitres ?? 0);
+        if (input.RequestedQty > tank.CapacityLitres - now) throw new BusinessRuleException($"Requested {input.RequestedQty} L but the tank has only {tank.CapacityLitres - now:0.##} L free capacity.");
+        if (!string.IsNullOrWhiteSpace(input.Type) && input.Type != r.RequestType)
+        {
+            if (r.RequestType == RefillRequestTypes.Supplier || input.Type is not (RefillRequestTypes.Building or RefillRequestTypes.ThirdParty) || tank.BuildingId == null)
+                throw new BusinessRuleException("Only a building request can change between Bin Sidra and a third-party company.");
+            r.RequestType = input.Type;
+        }
+        r.RequestedQtyLitres = input.RequestedQty; r.Notes = input.Notes;
+        if (input.Priority != null) r.PriorityId = await Lk(LookupTypes.Priority, null, input.Priority, field: "priority");
+        Activity.Log("refill_request", r.Id, "update", $"{r.RequestNo}: {r.RequestedQtyLitres:0.##} L, {r.RequestType}", tank.BuildingId, r.BranchId);
+        await Db.SaveChangesAsync();
+        return await Get(id);
+    }
+
     // ------------------------------------------------------------------ stage 1: purchase order
 
     [HttpPost("{id:long}/po")]
     public async Task<IActionResult> PurchaseOrder(long id, [FromBody] PoInput input)
     {
         var (r, _) = await Load(id, expectedStage: 0);
+        if (r.OnHold)
+        {
+            // check again now: the documents may have been renewed a moment ago
+            await HttpContext.RequestServices.GetRequiredService<RefillAlertService>().EvaluateAsync(new[] { r.TankId });
+            if (Code(r.StatusId) == "cancelled") throw new BusinessRuleException($"{r.RequestNo} was cancelled: the tank level is back to normal. أُلغي الطلب لأن مستوى الخزان عاد طبيعياً.");
+            if (r.OnHold) throw new BusinessRuleException($"{r.RequestNo} is on hold until the building's NOC and Istifa are valid. الطلب معلّق حتى تصبح شهادة عدم الممانعة والاستيفاء ساريتين.", "refill_on_hold");
+        }
         var vendor = await Db.Vendors.FirstOrDefaultAsync(v => v.Id == input.VendorId) ?? throw new NotFoundException("Vendor", input.VendorId);
         if (vendor.Party!.PartyCode is "OWN-COMPANY" or "CIVIL-DEFENSE") throw new BusinessRuleException("The gas supplier must be a third-party vendor.");
         // UAT R2-04.2: a third-party request is placed with a third-party refill company; the other workflows with a gas supplier
@@ -414,7 +445,11 @@ public class RefillRequestsController : ApiControllerBase
         if (d == null)
         {
             var parties = HttpContext.RequestServices.GetRequiredService<PartyService>();
-            var p = await parties.NewAsync(null, new PartyService.PartyInput { NameAr = name, NameEn = name, Phone = phone });
+            var p = await parties.NewAsync(null, new PartyService.PartyInput
+            {
+                // one name box on the form: keep it in the field of its own language (M-02)
+                NameAr = NameLanguage.HasArabic(name) ? name : null, NameEn = NameLanguage.HasArabic(name) ? null : name, Phone = phone,
+            });
             d = new Driver { Party = p, VendorId = vendorId, IsActive = true };
             Db.Drivers.Add(d);
             await Db.SaveChangesAsync();
@@ -474,7 +509,7 @@ public class RefillRequestsController : ApiControllerBase
             stations.TryGetValue(r.TankId, out var st);
             return (object)new
             {
-                r.Id, r.RequestNo, stage, status = Code(r.StatusId), statusLabel = Label(r.StatusId), priority = Code(r.PriorityId),
+                r.Id, r.RequestNo, r.IsAuto, r.OnHold, r.HoldReason, holdReasonText = r.OnHold ? RefillAlertsController.ReasonText(r.HoldReason, IsEnglish) : null, stage, status = Code(r.StatusId), statusLabel = Label(r.StatusId), priority = Code(r.PriorityId),
                 r.RequestDate, requestedById = r.RequestedBy, requestedBy = r.RequestedBy == null ? null : users.GetValueOrDefault(r.RequestedBy.Value),
                 tankId = r.TankId, tank = t?.TankNo, tankLabel = t == null ? null : $"{t.TankNo} – {t.Gas} ({t.CapacityLitres:0} L)",
                 buildingId = t?.BuildingId, buildingCode = t?.BCode, building = t?.BuildingId == null ? null : Loc(t.NameEn, t.NameAr),

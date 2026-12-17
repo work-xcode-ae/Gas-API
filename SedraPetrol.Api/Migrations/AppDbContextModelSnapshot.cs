@@ -2233,6 +2233,10 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("is_deleted");
 
+                    b.Property<bool>("IsSigned")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_signed");
+
                     b.Property<string>("Notes")
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("notes");
@@ -2240,6 +2244,14 @@ namespace SedraPetrol.Api.Migrations
                     b.Property<short?>("RenewalPeriodMonths")
                         .HasColumnType("smallint")
                         .HasColumnName("renewal_period_months");
+
+                    b.Property<long?>("SignedMarkedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("signed_marked_by");
+
+                    b.Property<DateOnly?>("SignedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("signed_on");
 
                     b.Property<DateOnly>("StartDate")
                         .HasColumnType("date")
@@ -2991,6 +3003,165 @@ namespace SedraPetrol.Api.Migrations
                     b.ToTable("customer_refund_source");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDelivery", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("BranchId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("branch_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateOnly>("DeliveryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("delivery_date");
+
+                    b.Property<string>("DeliveryNo")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("delivery_no");
+
+                    b.Property<long?>("DriverId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("driver_id");
+
+                    b.Property<long?>("InvoiceId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("invoice_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<long>("PremisesId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("premises_id");
+
+                    b.Property<string>("ReceivedBy")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("received_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long?>("VehicleId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("vehicle_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("DeliveryNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cylinder_delivery_no");
+
+                    b.HasIndex("DriverId");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("VehicleId");
+
+                    b.HasIndex("PremisesId", "DeliveryDate")
+                        .HasDatabaseName("ix_cylinder_delivery_premises");
+
+                    b.ToTable("cylinder_delivery");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDeliveryLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<int>("DeliveredQty")
+                        .HasColumnType("int")
+                        .HasColumnName("delivered_qty");
+
+                    b.Property<long>("DeliveryId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("delivery_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<int>("ReturnedQty")
+                        .HasColumnType("int")
+                        .HasColumnName("returned_qty");
+
+                    b.Property<long>("SizeId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_id");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("unit_price");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeliveryId")
+                        .HasDatabaseName("ix_cylinder_delivery_line_delivery");
+
+                    b.HasIndex("SizeId");
+
+                    b.ToTable("cylinder_delivery_line");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.Document", b =>
                 {
                     b.Property<long>("Id")
@@ -3269,6 +3440,172 @@ namespace SedraPetrol.Api.Migrations
                         .HasFilter("[user_id] IS NOT NULL AND [is_deleted] = 0");
 
                     b.ToTable("employee");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.EmployeePay", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AnnualLeaveDays")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)")
+                        .HasColumnName("annual_leave_days");
+
+                    b.Property<decimal>("BasicSalary")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("basic_salary");
+
+                    b.Property<decimal>("CommissionPct")
+                        .HasPrecision(6, 3)
+                        .HasColumnType("decimal(6,3)")
+                        .HasColumnName("commission_pct");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<long>("EmployeeId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("employee_id");
+
+                    b.Property<decimal>("HousingAllowance")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("housing_allowance");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<DateOnly?>("LeaveBalanceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("leave_balance_date");
+
+                    b.Property<decimal>("LeaveBalanceOpening")
+                        .HasPrecision(7, 2)
+                        .HasColumnType("decimal(7,2)")
+                        .HasColumnName("leave_balance_opening");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<decimal>("OtherAllowance")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("other_allowance");
+
+                    b.Property<decimal>("TransportAllowance")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("transport_allowance");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_employee_pay_employee")
+                        .HasFilter("[is_deleted] = 0");
+
+                    b.ToTable("employee_pay");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.EmployeeRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<decimal?>("Days")
+                        .HasPrecision(7, 2)
+                        .HasColumnType("decimal(7,2)")
+                        .HasColumnName("days");
+
+                    b.Property<long>("EmployeeId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("employee_id");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("end_date");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("LeaveType")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("leave_type");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateOnly>("RecordDate")
+                        .HasColumnType("date")
+                        .HasColumnName("record_date");
+
+                    b.Property<string>("RecordType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("record_type");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId", "RecordType", "RecordDate")
+                        .HasDatabaseName("ix_employee_record_employee");
+
+                    b.ToTable("employee_record");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.FiscalPeriod", b =>
@@ -5485,7 +5822,7 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("branch_id");
 
-                    b.Property<long>("BuildingId")
+                    b.Property<long?>("BuildingId")
                         .HasColumnType("bigint")
                         .HasColumnName("building_id");
 
@@ -5571,6 +5908,66 @@ namespace SedraPetrol.Api.Migrations
                     b.ToTable("premises", (string)null);
 
                     b.UseTptMappingStrategy();
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.PremisesCylinder", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<int>("OpeningQty")
+                        .HasColumnType("int")
+                        .HasColumnName("opening_qty");
+
+                    b.Property<long>("PremisesId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("premises_id");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("price");
+
+                    b.Property<long>("SizeId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SizeId");
+
+                    b.HasIndex("PremisesId", "SizeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_premises_cylinder_size")
+                        .HasFilter("[is_deleted] = 0");
+
+                    b.ToTable("premises_cylinder");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.PremisesRefillInvoice", b =>
@@ -6162,6 +6559,15 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("current_stage_id");
 
+                    b.Property<string>("HoldReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("hold_reason");
+
+                    b.Property<bool>("IsAuto")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_auto");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit")
                         .HasColumnName("is_deleted");
@@ -6174,6 +6580,10 @@ namespace SedraPetrol.Api.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("notes");
+
+                    b.Property<bool>("OnHold")
+                        .HasColumnType("bit")
+                        .HasColumnName("on_hold");
 
                     b.Property<long?>("PriorityId")
                         .HasColumnType("bigint")
@@ -6873,6 +7283,85 @@ namespace SedraPetrol.Api.Migrations
                     b.HasIndex("VehicleId");
 
                     b.ToTable("tank_refill");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.TankerMovement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("SYSDATETIMEOFFSET()");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<decimal>("Litres")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("decimal(14,3)")
+                        .HasColumnName("litres");
+
+                    b.Property<DateTimeOffset>("MovementAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("movement_at");
+
+                    b.Property<string>("MovementType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("movement_type");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("reference");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long>("VehicleId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("vehicle_id");
+
+                    b.Property<long?>("VendorId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("vendor_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VendorId");
+
+                    b.HasIndex("VehicleId", "MovementAt")
+                        .HasDatabaseName("ix_tanker_movement_vehicle");
+
+                    b.ToTable("tanker_movement");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.TaxRate", b =>
@@ -8263,6 +8752,21 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("service_type_id");
 
+                    b.Property<string>("SettlementAccountName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("settlement_account_name");
+
+                    b.Property<string>("SettlementBankName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("settlement_bank_name");
+
+                    b.Property<string>("SettlementIban")
+                        .HasMaxLength(34)
+                        .HasColumnType("nvarchar(34)")
+                        .HasColumnName("settlement_iban");
+
                     b.Property<long>("TenantId")
                         .HasColumnType("bigint")
                         .HasColumnName("tenant_id");
@@ -8293,9 +8797,23 @@ namespace SedraPetrol.Api.Migrations
                 {
                     b.HasBaseType("SedraPetrol.Api.Domain.Entities.Premises");
 
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("Area")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("area");
+
                     b.Property<int?>("BurnersCount")
                         .HasColumnType("int")
                         .HasColumnName("burners_count");
+
+                    b.Property<long?>("CityId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("city_id");
 
                     b.Property<string>("Cuisine")
                         .HasMaxLength(100)
@@ -8315,6 +8833,19 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("int")
                         .HasColumnName("seating_capacity");
 
+                    b.Property<string>("Street")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("street");
+
+                    b.Property<string>("SupplyMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("tank")
+                        .HasColumnName("supply_mode");
+
                     b.Property<DateOnly?>("TradeLicenseExpiry")
                         .HasColumnType("date")
                         .HasColumnName("trade_license_expiry");
@@ -8328,6 +8859,8 @@ namespace SedraPetrol.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")
                         .HasColumnName("trade_name");
+
+                    b.HasIndex("CityId");
 
                     b.HasIndex("KitchenTypeId");
 
@@ -9124,6 +9657,65 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("Refund");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDelivery", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Driver", "Driver")
+                        .WithMany()
+                        .HasForeignKey("DriverId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Premises", "Premises")
+                        .WithMany()
+                        .HasForeignKey("PremisesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Vehicle", "Vehicle")
+                        .WithMany()
+                        .HasForeignKey("VehicleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Driver");
+
+                    b.Navigation("Invoice");
+
+                    b.Navigation("Premises");
+
+                    b.Navigation("Vehicle");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDeliveryLine", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.CylinderDelivery", "Delivery")
+                        .WithMany()
+                        .HasForeignKey("DeliveryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.LookupValue", "Size")
+                        .WithMany()
+                        .HasForeignKey("SizeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Delivery");
+
+                    b.Navigation("Size");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.Document", b =>
                 {
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Branch", "Branch")
@@ -9200,6 +9792,28 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("Party");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.EmployeePay", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.EmployeeRecord", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.FiscalPeriod", b =>
@@ -9899,8 +10513,7 @@ namespace SedraPetrol.Api.Migrations
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Building", "Building")
                         .WithMany()
                         .HasForeignKey("BuildingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Party", "OwnerParty")
                         .WithMany()
@@ -9920,6 +10533,25 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("OwnerParty");
 
                     b.Navigation("Unit");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.PremisesCylinder", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Premises", "Premises")
+                        .WithMany()
+                        .HasForeignKey("PremisesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.LookupValue", "Size")
+                        .WithMany()
+                        .HasForeignKey("SizeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Premises");
+
+                    b.Navigation("Size");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.PremisesRefillInvoice", b =>
@@ -10339,6 +10971,24 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("Tank");
 
                     b.Navigation("Vehicle");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.TankerMovement", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Vehicle", "Vehicle")
+                        .WithMany()
+                        .HasForeignKey("VehicleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Vendor", "Vendor")
+                        .WithMany()
+                        .HasForeignKey("VendorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Vehicle");
+
+                    b.Navigation("Vendor");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.TaxRate", b =>
@@ -10871,6 +11521,11 @@ namespace SedraPetrol.Api.Migrations
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.Restaurant", b =>
                 {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.City", "City")
+                        .WithMany()
+                        .HasForeignKey("CityId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Premises", null)
                         .WithOne()
                         .HasForeignKey("SedraPetrol.Api.Domain.Entities.Restaurant", "Id")
@@ -10881,6 +11536,8 @@ namespace SedraPetrol.Api.Migrations
                         .WithMany()
                         .HasForeignKey("KitchenTypeId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("City");
 
                     b.Navigation("KitchenType");
                 });

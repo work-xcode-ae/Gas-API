@@ -27,7 +27,8 @@ public class PremisesSeeder
         ("BUILDING_TYPE", "Building type", "نوع المبنى", new[] { ("villa", "Villa", "فيلا"), ("restaurant", "Restaurants", "مطاعم") }),
         ("KITCHEN_TYPE", "Kitchen type", "نوع المطبخ", new[] { ("commercial", "Commercial kitchen", "مطبخ تجاري"), ("cafe", "Café / light cooking", "مقهى / طهي خفيف"), ("bakery", "Bakery", "مخبز"), ("central", "Central kitchen", "مطبخ مركزي"), ("other", "Other", "أخرى") }),
         ("INVOICE_TYPE", "Invoice type", "نوع الفاتورة", new[] { ("gas_delivery", "Gas delivery (refill)", "توريد غاز (تعبئة)") }),
-        ("FEE_TYPE", "Fee type", "نوع الرسوم", new[] { ("gas_delivery", "Gas delivered (per litre)", "غاز مورّد (لكل لتر)") }),
+        ("FEE_TYPE", "Fee type", "نوع الرسوم", new[] { ("gas_delivery", "Gas delivered (per litre)", "غاز مورّد (لكل لتر)"), ("cylinder", "Gas cylinder", "أسطوانة غاز") }),
+        ("CYLINDER_SIZE", "Cylinder size", "حجم الأسطوانة", new[] { ("kg_11", "11 kg", "11 كجم"), ("kg_22", "22 kg", "22 كجم"), ("kg_44", "44 kg", "44 كجم") }),
     };
 
     public async Task SeedAsync()
@@ -56,8 +57,7 @@ public class PremisesSeeder
         await _db.SaveChangesAsync();
 
         // FEE_TYPE gas_delivery → 4101 Gas sales, for every company that has account 4101 and no mapping for it yet
-        var key = await _db.LookupValues.Where(v => v.LookupType!.Code == "FEE_TYPE" && v.Code == "gas_delivery").Select(v => (long?)v.Id).FirstOrDefaultAsync();
-        if (key != null)
+        foreach (var key in await _db.LookupValues.Where(v => v.LookupType!.Code == "FEE_TYPE" && (v.Code == "gas_delivery" || v.Code == "cylinder")).Select(v => (long?)v.Id).ToListAsync())
         {
             foreach (var companyId in await _db.Companies.Select(c => c.Id).ToListAsync())
             {

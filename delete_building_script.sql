@@ -311,6 +311,7 @@ BEGIN TRY
     SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (54, N'refill_schedule', N'deleted', @n);
     DELETE FROM dbo.[refill_stage_history] WHERE refill_request_id IN (SELECT id FROM #rr);
     SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (55, N'refill_stage_history', N'deleted', @n);
+    IF OBJECT_ID(N'dbo.refill_alert') IS NOT NULL DELETE FROM dbo.[refill_alert] WHERE tank_id IN (SELECT id FROM #tk) OR refill_request_id IN (SELECT id FROM #rr);
     DELETE FROM dbo.[refill_request] WHERE id IN (SELECT id FROM #rr);
     SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (56, N'refill_request', N'deleted', @n);
     DELETE FROM dbo.[asset_tank] WHERE asset_id IN (SELECT id FROM #tk);

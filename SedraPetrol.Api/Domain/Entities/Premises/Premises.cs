@@ -33,9 +33,9 @@ public abstract class Premises : AuditableEntity
     [Column("branch_id")]
     public long BranchId { get; set; }
 
-    /// <summary>The building the site is in (a villa: its own host building row).</summary>
+    /// <summary>The building the site is in (a villa: its own host building row). NULL = standalone restaurant (M-10).</summary>
     [Column("building_id")]
-    public long BuildingId { get; set; }
+    public long? BuildingId { get; set; }
 
     /// <summary>Optional unit of the building (a restaurant in a shop unit).</summary>
     [Column("unit_id")]
@@ -106,11 +106,22 @@ public partial class Villa : Premises
     public short? Bedrooms { get; set; }
 }
 
-/// <summary>A restaurant inside a building. Restaurant-only fields in table <c>premises_restaurant_spec</c>.</summary>
+/// <summary>A restaurant — inside a building, or standalone (building_id NULL, M-10). Restaurant-only fields in table <c>premises_restaurant_spec</c>.</summary>
 [Table("premises_restaurant_spec")]
 public partial class Restaurant : Premises
 {
     public Restaurant() { PremisesType = PremisesTypes.Restaurant; }
+
+    /// <summary>M-10: tank (gas by the litre) | cylinder (gas cylinders). See <see cref="SupplyModes"/>.</summary>
+    [Column("supply_mode"), MaxLength(20), Required]
+    public string SupplyMode { get; set; } = SupplyModes.Tank;
+
+    // address of a standalone restaurant (no building); inside a building the building's address is used
+    [Column("city_id")] public long? CityId { get; set; }
+    [Column("area"), MaxLength(150)] public string? Area { get; set; }
+    [Column("street"), MaxLength(200)] public string? Street { get; set; }
+    [Column("address"), MaxLength(300)] public string? Address { get; set; }
+    [ForeignKey(nameof(CityId)), JsonIgnore] public City? City { get; set; }
 
     [Column("trade_name")]
     [MaxLength(200)]

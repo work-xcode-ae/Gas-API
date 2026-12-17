@@ -98,6 +98,7 @@ public class AmcContractsController : ApiControllerBase
         var start = input.StartDate ?? a.EndDate!.Value.AddDays(1);
         var end = input.EndDate ?? start.AddYears(1).AddDays(-1);
         if (end <= start) throw new AppException("The end date must be after the start date.");
+        if (input.AnnualValue != null && input.AnnualValue != a.AnnualValue) ContractGuard.EnsurePrice(Me);
         if (await Db.AmcContracts.AnyAsync(x => x.BuildingId == a.BuildingId && x.PremisesId == a.PremisesId && x.Id != id && x.IsActive && x.StartDate <= end && x.EndDate >= start))
             throw new BusinessRuleException("Another active AMC contract already covers this period for the building.");
         var inc = await LkId(LookupTypes.ScopeItemType, "included");
@@ -123,6 +124,8 @@ public class AmcContractsController : ApiControllerBase
         var a = await Db.AmcContracts.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("AmcContract", id);
         EnsureBranchAccess(a.BranchId);
         Validate(input);
+        ContractGuard.EnsureNotSigned(a);
+        if (input.AnnualValue != a.AnnualValue || input.PaymentSchedule != null) ContractGuard.EnsurePrice(Me);
         await using var tx = await Db.Database.BeginTransactionAsync();
         await Apply(a, input);
         await ReplaceChildren(a, input, replaceSchedule: input.PaymentSchedule != null);
@@ -155,6 +158,7 @@ public class AmcContractsController : ApiControllerBase
         if (await Db.AmcPaymentSchedules.AnyAsync(s => s.ContractId == id && s.VendorBillId != null)) throw new BusinessRuleException("The contract has billed instalments.");
         var completed = await Lookups.IdOrNullAsync(LookupTypes.VisitStatus, "completed");
         if (await Db.MaintenanceVisits.AnyAsync(v => v.AmcContractId == id && v.StatusId == completed)) throw new BusinessRuleException("The contract has completed visits; terminate it instead.");
+        ContractGuard.EnsureNotSigned(a);
         Db.AmcContracts.Remove(a);
         await Db.SaveChangesAsync();
         return NoContent();
@@ -407,7 +411,7 @@ public class AmcContractsController : ApiControllerBase
                 vendorId = a.VendorId, vendor = Loc(v?.Party!.NameEn, v?.Party!.NameAr), vendorContact = vc == null ? v?.Party!.Phone : $"{Loc(vc.NameEn, vc.NameAr)} {vc.Phone}".Trim(),
                 vendorEmail = vc?.Email ?? v?.Party!.Email, ownerPartyId = a.OwnerPartyId, ownerName = Loc(p?.NameEn, p?.NameAr),
                 ownerPhone = pcs.FirstOrDefault(c => c.ContactTypeId != emailType)?.Value, ownerEmail = pcs.FirstOrDefault(c => c.ContactTypeId == emailType)?.Value,
-                a.StartDate, a.EndDate, a.AnnualValue, currency = "AED", status = Code(a.StatusId), statusLabel = Label(a.StatusId),
+                a.StartDate, a.EndDate, a.IsSigned, a.SignedOn, a.AnnualValue, currency = "AED", status = Code(a.StatusId), statusLabel = Label(a.StatusId),
                 scope = scope.Where(s => s.ContractId == a.Id && Code(s.ItemTypeId) == "included").Select(s => s.Description),
                 excludedScope = scope.Where(s => s.ContractId == a.Id && Code(s.ItemTypeId) == "excluded").Select(s => s.Description),
                 visitFrequency = Code(a.VisitFrequencyId), visitsTotal = a.VisitsTotal, visitSchedule = mv.Select(x => x.ScheduledDate),
@@ -455,8 +459,19 @@ public class AmcContractsController : ApiControllerBase
 
 [Route("api/amc-scope-items")]
 [PermissionModule("amc")]
-public class AmcScopeItemsController : CrudController<AmcScopeItem> { }
+public class AmcScopeItemsController : CrudController<AmcScopeItem>
+{
+    protected override Task OnCreatingAsync(AmcScopeItem entity) => ContractGuard.EnsureNotSignedAsync(Db, entity.ContractId);
+    protected override Task OnUpdatingAsync(AmcScopeItem existing, AmcScopeItem incoming) => ContractGuard.EnsureNotSignedAsync(Db, existing.ContractId);
+    protected override Task OnDeletingAsync(AmcScopeItem entity) => ContractGuard.EnsureNotSignedAsync(Db, entity.ContractId);
+}
 
 [Route("api/amc-payment-schedules")]
 [PermissionModule("amc")]
-public class AmcPaymentSchedulesController : CrudController<AmcPaymentSchedule> { }
+public class AmcPaymentSchedulesController : CrudController<AmcPaymentSchedule>
+{
+    private Task Guard(long contractId) { ContractGuard.EnsurePrice(Me); return ContractGuard.EnsureNotSignedAsync(Db, contractId); }
+    protected override Task OnCreatingAsync(AmcPaymentSchedule entity) => Guard(entity.ContractId);
+    protected override Task OnUpdatingAsync(AmcPaymentSchedule existing, AmcPaymentSchedule incoming) => Guard(existing.ContractId);
+    protected override Task OnDeletingAsync(AmcPaymentSchedule entity) => Guard(entity.ContractId);
+}

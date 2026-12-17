@@ -62,6 +62,17 @@ public abstract class Contract : AuditableEntity
     [Column("terminated_at")]
     public DateOnly? TerminatedAt { get; set; }
 
+    /// <summary>M-06: signed by both parties (signed copy uploaded or confirmed by the user). The contract data is then locked.</summary>
+    [Column("is_signed")]
+    public bool IsSigned { get; set; }
+
+    [Column("signed_on")]
+    public DateOnly? SignedOn { get; set; }
+
+    /// <summary>User who marked the contract as signed.</summary>
+    [Column("signed_marked_by")]
+    public long? SignedMarkedBy { get; set; }
+
     [Column("notes")]
     public string? Notes { get; set; }
 

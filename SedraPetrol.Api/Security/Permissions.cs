@@ -37,10 +37,12 @@ public static class PermissionCatalog
         ("audit", "Audit trail", "سجل التدقيق"),
         ("employees", "Employees", "الموظفون"),
         ("assets", "Company assets", "الأصول"),
+        ("payroll", "Salaries & HR records", "الرواتب وسجلات الموظفين"),
     };
 
     public static readonly (string Code, string Module, string NameEn, string NameAr)[] Special =
     {
+        ("contracts.price", "contracts", "Change contract prices, fees and tax", "تعديل أسعار العقود والرسوم والضريبة"),
         ("invoices.post", "invoices", "Issue / post invoices", "إصدار الفواتير"),
         ("invoices.cancel", "invoices", "Cancel invoices", "إلغاء الفواتير"),
         ("payments.cancel", "payments", "Cancel payments", "إلغاء المدفوعات"),

@@ -29,7 +29,7 @@ public class HistoryController : ApiControllerBase
         var type = et?.ClrType.Name ?? entityType;
         // rows that point to the base type (e.g. invoice.contract_id → Contract) are linked under the base type's name; ids are shared
         var baseType = et?.BaseType?.ClrType.Name ?? type;
-        var q = Db.AuditTrails.AsNoTracking().Where(a =>
+        var q = AuditTrailController.Visible(Db.AuditTrails.AsNoTracking(), Me).Where(a =>
             (a.EntityType == type && a.EntityId == id)
             || a.Links.Any(l => (l.EntityType == type || l.EntityType == baseType) && l.EntityId == id && (related || l.IsSelf)));
         if (!views) q = q.Where(a => a.Action != "view");
@@ -137,7 +137,7 @@ public class HistoryController : ApiControllerBase
     public async Task<IActionResult> Summary(string entityType, string id, CancellationToken ct)
     {
         var baseType = Db.Model.GetEntityTypes().FirstOrDefault(t => t.ClrType.Name == entityType)?.BaseType?.ClrType.Name ?? entityType;
-        var q = Db.AuditTrails.AsNoTracking().Where(a => (a.EntityType == entityType && a.EntityId == id) || a.Links.Any(l => (l.EntityType == entityType || l.EntityType == baseType) && l.EntityId == id));
+        var q = AuditTrailController.Visible(Db.AuditTrails.AsNoTracking(), Me).Where(a => (a.EntityType == entityType && a.EntityId == id) || a.Links.Any(l => (l.EntityType == entityType || l.EntityType == baseType) && l.EntityId == id));
         var changes = await q.CountAsync(a => a.Action != "view" && a.Action != "print" && a.Action != "export" && a.Action != "download", ct);
         var last = await q.Where(a => a.Action != "view").OrderByDescending(a => a.OccurredAt).Select(a => new { a.OccurredAt, a.UserName, a.Action }).FirstOrDefaultAsync(ct);
         var created = await q.Where(a => a.Action == "insert" && a.EntityType == entityType && a.EntityId == id).Select(a => new { a.OccurredAt, a.UserName }).FirstOrDefaultAsync(ct);

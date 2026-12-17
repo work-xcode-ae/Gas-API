@@ -138,7 +138,7 @@ public class DataSeeder
     {
         var types = await _db.LookupTypes.IgnoreQueryFilters().ToListAsync();
         var values = await _db.LookupValues.IgnoreQueryFilters().ToListAsync();
-        foreach (var (typeCode, en, ar, vals) in Lookups)
+        foreach (var (typeCode, en, ar, vals) in Lookups.Append(Areas.Lookup))
         {
             var type = types.FirstOrDefault(t => t.Code == typeCode);
             if (type == null)
@@ -263,6 +263,8 @@ public class DataSeeder
     private async Task SeedSecurityAsync(long companyId, List<long> branchIds)
     {
         var existing = await _db.Permissions.Select(p => p.Code).ToListAsync();
+        // sensitive permissions added later: given once to the administrator and the operations manager only
+        var sensitive = new[] { ContractGuard.PricePermission, "payroll.view", "payroll.manage" }.Where(c => !existing.Contains(c)).ToList();
         foreach (var p in PermissionCatalog.All().Where(p => !existing.Contains(p.Code)))
             _db.Permissions.Add(new Permission { Code = p.Code, Module = p.Module, NameEn = p.NameEn, NameAr = p.NameAr, IsActive = true });
         await _db.SaveChangesAsync();
@@ -271,8 +273,8 @@ public class DataSeeder
         {
             ("ADMIN", "Administrator", "مدير النظام", _ => true),
             ("MANAGER", "Operations manager", "مدير العمليات", c => !c.StartsWith("users.") && !c.StartsWith("accounting.close")),
-            ("ACCOUNTANT", "Accountant", "محاسب", c => c.EndsWith(".view") || c.StartsWith("invoices") || c.StartsWith("payments") || c.StartsWith("payables") || c.StartsWith("accounting")),
-            ("TECHNICIAN", "Technician", "فني", c => c.EndsWith(".view") && !c.StartsWith("accounting") || c is "meters.manage" or "maintenance.manage" or "service_requests.manage" or "tanks.manage"),
+            ("ACCOUNTANT", "Accountant", "محاسب", c => (c.EndsWith(".view") && !c.StartsWith("payroll")) || c.StartsWith("invoices") || c.StartsWith("payments") || c.StartsWith("payables") || c.StartsWith("accounting")),
+            ("TECHNICIAN", "Technician", "فني", c => c.EndsWith(".view") && !c.StartsWith("accounting") && !c.StartsWith("payroll") || c is "meters.manage" or "maintenance.manage" or "service_requests.manage" or "tanks.manage"),
             ("READER", "Meter reader", "قارئ عدادات", c => c is "dashboard.view" or "buildings.view" or "meters.view" or "meters.manage" or "tanks.view"),
         };
         var perms = await _db.Permissions.ToListAsync();
@@ -284,6 +286,15 @@ public class DataSeeder
             _db.Roles.Add(role);
             await _db.SaveChangesAsync();
             _db.RolePermissions.AddRange(perms.Where(p => grants(p.Code)).Select(p => new RolePermission { RoleId = role.Id, PermissionId = p.Id }));
+            await _db.SaveChangesAsync();
+        }
+
+        // M-05 / M-11: on a database that already has its roles, the new sensitive permissions go to the administrator and the operations manager only (once)
+        foreach (var price in perms.Where(p => sensitive.Contains(p.Code)))
+        {
+            foreach (var role in await _db.Roles.Where(r => r.Code == "ADMIN" || r.Code == "MANAGER").ToListAsync())
+                if (!await _db.RolePermissions.AnyAsync(x => x.RoleId == role.Id && x.PermissionId == price.Id))
+                    _db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = price.Id });
             await _db.SaveChangesAsync();
         }
 

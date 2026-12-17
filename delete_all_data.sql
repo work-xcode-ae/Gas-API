@@ -6,6 +6,15 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
+-- Management review Dec 2026: cylinders, tanker statement, employee pay & records (no other table points at them)
+IF OBJECT_ID(N'dbo.cylinder_delivery_line') IS NOT NULL DELETE FROM dbo.[cylinder_delivery_line];
+IF OBJECT_ID(N'dbo.cylinder_delivery') IS NOT NULL DELETE FROM dbo.[cylinder_delivery];
+IF OBJECT_ID(N'dbo.premises_cylinder') IS NOT NULL DELETE FROM dbo.[premises_cylinder];
+IF OBJECT_ID(N'dbo.tanker_movement') IS NOT NULL DELETE FROM dbo.[tanker_movement];
+IF OBJECT_ID(N'dbo.employee_record') IS NOT NULL DELETE FROM dbo.[employee_record];
+IF OBJECT_ID(N'dbo.employee_pay') IS NOT NULL DELETE FROM dbo.[employee_pay];
+IF OBJECT_ID(N'dbo.refill_alert') IS NOT NULL DELETE FROM dbo.[refill_alert];   -- before refill_request: alerts point at their automatic request
+
 DELETE FROM dbo.[activity_log];
 DELETE FROM dbo.[amc_payment_schedule];
 DELETE FROM dbo.[amc_scope_item];

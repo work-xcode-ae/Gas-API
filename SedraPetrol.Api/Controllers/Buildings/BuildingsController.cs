@@ -51,8 +51,10 @@ public class BuildingsController : ApiControllerBase
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
             var s = q.Search.Trim();
+            // the area is stored under its Arabic name: an English search finds it too (M-09)
+            var areas = (await Lookups.AllAsync()).Values.Where(v => v.TypeCode == LookupTypes.Area && v.NameAr != null && (v.NameEn ?? "").Contains(s, StringComparison.OrdinalIgnoreCase)).Select(v => v.NameAr!).ToList();
             query = query.Where(b => b.Code.Contains(s) || (b.NameEn != null && b.NameEn.Contains(s)) || (b.NameAr != null && b.NameAr.Contains(s))
-                                     || (b.Zone != null && b.Zone.Contains(s)) || (b.Street != null && b.Street.Contains(s)));
+                                     || (b.Zone != null && (b.Zone.Contains(s) || areas.Contains(b.Zone))) || (b.Street != null && b.Street.Contains(s)));
         }
         query = q.Sort?.ToLowerInvariant() switch
         {
@@ -85,7 +87,7 @@ public class BuildingsController : ApiControllerBase
         decimal LevelOf(long bid) => tankBuilding.Where(t => t.BuildingId == bid).Sum(t => est.GetValueOrDefault(t.Id)?.Now ?? 0);
         var items = page.Items.Select(x => new BuildingListItem(x.b.Id, x.b.Code, Loc(x.b.NameEn, x.b.NameAr), x.b.NameEn, x.b.NameAr, x.b.BranchId,
             Loc(x.Branch?.NameEn, x.Branch?.NameAr), x.b.CityId, Loc(x.City?.NameEn, x.City?.NameAr), Code(x.b.BuildingTypeId), Label(x.b.BuildingTypeId),
-            Code(x.b.StatusId) ?? (x.b.IsActive ? "active" : "inactive"), x.b.IsActive, x.b.Zone, x.Units, x.Occupied, x.Units - x.Occupied, x.Meters, x.Tanks,
+            Code(x.b.StatusId) ?? (x.b.IsActive ? "active" : "inactive"), x.b.IsActive, AreaLabel(x.b.Zone), x.Units, x.Occupied, x.Units - x.Occupied, x.Meters, x.Tanks,
             x.Cap > 0 ? Math.Round(LevelOf(x.b.Id) / x.Cap.Value * 100, 1) : null, x.OpenRequests, x.Owner)).ToList();
         return Ok(new PagedResult<BuildingListItem>(items, page.Total, page.Page, page.PageSize));
     }
@@ -167,7 +169,7 @@ public class BuildingsController : ApiControllerBase
             b.Id, b.Code, name = Loc(b.NameEn, b.NameAr), b.NameEn, b.NameAr, b.BranchId, branch = Loc(b.Branch?.NameEn, b.Branch?.NameAr),
             b.CityId, city = Loc(b.City?.NameEn, b.City?.NameAr), b.BuildingTypeId, type = Code(b.BuildingTypeId), typeLabel = Label(b.BuildingTypeId),
             b.StatusId, status = Code(b.StatusId) ?? (b.IsActive ? "active" : "inactive"), statusLabel = Label(b.StatusId),
-            b.Zone, b.Street, b.PoBox, b.Address, b.Latitude, b.Longitude, b.TotalFloors, b.Notes, b.IsActive, b.CreatedAt, b.UpdatedAt,
+            zone = AreaLabel(b.Zone), b.Street, b.PoBox, b.Address, b.Latitude, b.Longitude, b.TotalFloors, b.Notes, b.IsActive, b.CreatedAt, b.UpdatedAt,
             emirate = b.City == null ? null : await Db.Emirates.AsNoTracking().Where(e => e.Id == b.City.EmirateId).Select(e => e.NameAr ?? e.NameEn).FirstOrDefaultAsync(ct),
             owners = owners.Select(o => new { o.Id, o.PartyId, name = Loc(o.NameEn, o.NameAr), o.NameEn, o.NameAr, partyType = Code(o.PartyTypeId),
                                               o.EmiratesId, o.TradeLicenseNo, o.Phone, o.Email, o.OwnershipPercentage, o.IsPrimary, o.FromDate, o.ToDate }),
@@ -716,7 +718,7 @@ public class BuildingsController : ApiControllerBase
         b.StatusId = await Lk(LookupTypes.BuildingStatus, i.StatusId, i.Status ?? "active", field: "status");
         b.IsActive = await Lookups.CodeAsync(b.StatusId) != "inactive";
         b.CityId = i.CityId;
-        b.Zone = i.Zone; b.Street = i.Street; b.PoBox = i.PoBox; b.Address = i.Address;
+        b.Zone = await AreaAsync(i.Zone, b.Zone); b.Street = i.Street; b.PoBox = i.PoBox; b.Address = i.Address;
         b.Latitude = i.Latitude; b.Longitude = i.Longitude; b.TotalFloors = i.TotalFloors; b.Notes = i.Notes;
     }
 

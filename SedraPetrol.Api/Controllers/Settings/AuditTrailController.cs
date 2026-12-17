@@ -20,7 +20,7 @@ public class AuditTrailController : ApiControllerBase
     public async Task<IActionResult> List([FromQuery] PageQuery q, [FromQuery] string? table, [FromQuery] string? entityId, [FromQuery] long? userId,
         [FromQuery] string? action, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, [FromQuery] Guid? transactionId, CancellationToken ct)
     {
-        var query = Db.AuditTrails.AsNoTracking().Where(a => Me.IsAdmin || Me.BranchIds.Count == 0 || a.BranchId == null || Me.BranchIds.Contains(a.BranchId.Value));
+        var query = Trail.Where(a => Me.IsAdmin || Me.BranchIds.Count == 0 || a.BranchId == null || Me.BranchIds.Contains(a.BranchId.Value));
         if (!string.IsNullOrWhiteSpace(table)) query = query.Where(a => a.TableName == table);
         if (!string.IsNullOrWhiteSpace(entityId)) query = query.Where(a => a.EntityId == entityId);
         if (userId != null) query = query.Where(a => a.UserId == userId);
@@ -44,7 +44,7 @@ public class AuditTrailController : ApiControllerBase
     [HttpGet("record")]
     public async Task<IActionResult> Record([FromQuery] string table, [FromQuery] string id, CancellationToken ct)
     {
-        var rows = await Db.AuditTrails.AsNoTracking().Where(a => a.TableName == table && a.EntityId == id).OrderBy(a => a.OccurredAt).ThenBy(a => a.Id).ToListAsync(ct);
+        var rows = await Trail.Where(a => a.TableName == table && a.EntityId == id).OrderBy(a => a.OccurredAt).ThenBy(a => a.Id).ToListAsync(ct);
         return Ok(rows.Select(Dto));
     }
 
@@ -59,6 +59,11 @@ public class AuditTrailController : ApiControllerBase
     public async Task<IActionResult> Users(CancellationToken ct) =>
         Ok(await Db.AuditTrails.AsNoTracking().Where(a => a.UserId != null).GroupBy(a => a.UserId)
             .Select(g => new { userId = g.Key, name = g.Max(a => a.UserName), count = g.Count() }).OrderBy(x => x.name).ToListAsync(ct));
+
+    /// <summary>M-11: changes of salaries and HR records are shown only with the «payroll» permission.</summary>
+    private IQueryable<AuditTrail> Trail => Visible(Db.AuditTrails.AsNoTracking(), Me);
+    internal static IQueryable<AuditTrail> Visible(IQueryable<AuditTrail> q, ICurrentUser me) =>
+        me.IsAdmin || me.HasPermission("payroll.view") || me.HasPermission("payroll.manage") ? q : q.Where(a => a.EntityType == null || !Data.AppDbContext.PayEntities.Contains(a.EntityType));
 
     private static object Dto(AuditTrail a)
     {

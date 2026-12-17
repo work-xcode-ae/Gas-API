@@ -207,7 +207,7 @@ public class GasStationsController : ApiControllerBase
 
     private static void Apply(GasStation s, StationInput i)
     {
-        s.NameAr = string.IsNullOrWhiteSpace(i.NameAr) ? i.NameEn?.Trim() : i.NameAr.Trim();
+        s.NameAr = string.IsNullOrWhiteSpace(i.NameAr) ? null : i.NameAr.Trim();
         s.NameEn = string.IsNullOrWhiteSpace(i.NameEn) ? null : i.NameEn.Trim();
         s.CityId = i.CityId; s.Address = i.Address?.Trim(); s.ContactName = i.ContactName?.Trim(); s.ContactPhone = i.ContactPhone?.Trim();
         s.Notes = i.Notes; s.IsActive = i.IsActive;

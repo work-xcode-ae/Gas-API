@@ -42,6 +42,23 @@ public abstract class ApiControllerBase : ControllerBase
         Lookups.ResolveAsync(type, id, code, required, field);
     protected Task<long> LkId(string type, string code) => Lookups.IdAsync(type, code);
 
+    // ---------- areas (M-09): building.zone / villa.community hold the Arabic name of a value of the AREA list ----------
+    /// <summary>The name of an area in the user's language (old free text is returned as it is). Call LoadLookups() first.</summary>
+    protected string? AreaLabel(string? zone) => Areas.Find(_lk?.Values, zone) is { } a ? Loc(a.NameEn, a.NameAr) : zone;
+
+    /// <summary>
+    /// A new / changed area must be chosen from the AREA list (Settings → lists); returns the name to store.
+    /// A value that was already on the record is kept.
+    /// </summary>
+    protected async Task<string?> AreaAsync(string? zone, string? current)
+    {
+        if (string.IsNullOrWhiteSpace(zone)) return null;
+        var found = Areas.Find((await Lookups.AllAsync()).Values.Where(v => v.IsActive), zone);
+        if (found != null) return found.NameAr ?? found.NameEn;
+        if (string.Equals(zone.Trim(), current?.Trim(), StringComparison.OrdinalIgnoreCase)) return current;
+        throw new AppException($"Area '{zone.Trim()}' is not in the list. Choose it from the list, or add it in Settings. المنطقة غير موجودة في القائمة. اخترها من القائمة أو أضفها من الإعدادات.", code: "unknown_area");
+    }
+
     /// <summary>Branch to use for new top-level records when the client does not send one.</summary>
     protected long RequireBranch(long? branchId)
     {

@@ -79,6 +79,7 @@ public class DocumentsController : ApiControllerBase
     public async Task<IActionResult> Delete(long id)
     {
         var d = await Db.Documents.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("Document", id);
+        if (d.EntityType is "supply_contract" or "amc_contract" or "delivery_contract") await ContractGuard.EnsureNotSignedAsync(Db, d.EntityId);   // M-06: keep the signed copy
         Db.Documents.Remove(d); // soft delete; the file stays on disk
         await Db.SaveChangesAsync();
         return NoContent();

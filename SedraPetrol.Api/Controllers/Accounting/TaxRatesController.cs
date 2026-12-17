@@ -138,6 +138,7 @@ public class TaxRatesController : ApiControllerBase
     }
 
     [HttpPost]
+    [RequirePermission("accounting.manage"), RequirePermission(ContractGuard.PricePermission)]   // M-05
     public async Task<IActionResult> Create(TaxRateInput input)
     {
         var t = new TaxRate
@@ -154,6 +155,7 @@ public class TaxRatesController : ApiControllerBase
     }
 
     [HttpPut("{id:long}")]
+    [RequirePermission("accounting.manage"), RequirePermission(ContractGuard.PricePermission)]   // M-05
     public async Task<IActionResult> Update(long id, TaxRateInput input)
     {
         var t = await Db.TaxRates.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("TaxRate", id);
@@ -187,6 +189,7 @@ public class TaxRatesController : ApiControllerBase
     /// the version covering that date is closed the day before, and a copy with the new rate starts on ValidFrom.
     /// </summary>
     [HttpPost("{id:long}/new-version")]
+    [RequirePermission("accounting.manage"), RequirePermission(ContractGuard.PricePermission)]   // M-05
     public async Task<IActionResult> NewVersion(long id, NewVersionInput input)
     {
         var src = await Db.TaxRates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("TaxRate", id);
@@ -218,6 +221,7 @@ public class TaxRatesController : ApiControllerBase
 
     /// <summary>Deactivate / reactivate (used versions cannot be deleted).</summary>
     [HttpPost("{id:long}/active")]
+    [RequirePermission("accounting.manage"), RequirePermission(ContractGuard.PricePermission)]   // M-05
     public async Task<IActionResult> SetActive(long id, [FromQuery] bool value)
     {
         var t = await Db.TaxRates.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("TaxRate", id);
@@ -228,6 +232,7 @@ public class TaxRatesController : ApiControllerBase
     }
 
     [HttpDelete("{id:long}")]
+    [RequirePermission("accounting.manage"), RequirePermission(ContractGuard.PricePermission)]   // M-05
     public async Task<IActionResult> Delete(long id)
     {
         var t = await Db.TaxRates.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("TaxRate", id);

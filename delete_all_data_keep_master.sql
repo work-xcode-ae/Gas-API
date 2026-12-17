@@ -1,5 +1,5 @@
 /* =====================================================================================================
-   Sedra Petrol - DELETE ALL BUSINESS DATA, KEEP MASTER DATA            (schema as of migration 20261031)
+   Sedra Petrol - DELETE ALL BUSINESS DATA, KEEP MASTER DATA            (schema as of migration 20261217)
    -----------------------------------------------------------------------------------------------------
    DELETES : buildings, units, premises (villas / restaurants) + their tanks/signatories/specs,
              parties (customers, owners, suppliers, employees, drivers) + contacts / bank details,
@@ -9,6 +9,7 @@
              journals, bank transfers, bank statement lines & reconciliations, cash-flow items,
              maintenance visits, service requests, CD certificates, documents, activity/audit logs,
              refresh tokens (everyone logs in again),
+             cylinder prices & deliveries, tanker statement entries, employee salaries & HR records,
              + the personal ledger accounts of deleted parties (sub-accounts of 1202 / 2102 / 1203).
    KEEPS   : company, branches, users, roles, permissions, user_role, user_branch,
              countries / emirates / cities, currencies, lookup types & values, gas types, tax rates,
@@ -22,6 +23,9 @@
      1. TAKE A BACKUP FIRST.
      2. Run as is (@Confirm = 0)  -> shows what would be deleted, then ROLLS BACK (nothing changes).
      3. Set @Confirm = 1 and run again -> deletes and COMMITS, then restarts IDs at 1.
+     4. ATTACHMENTS: the script deletes the document records only. After it succeeds, move the content of the API storage folder
+        (Storage:RootPath, default App_Data/uploads) to a backup place, EXCEPT the company logo / stamp files (Settings -> Company).
+     5. Seed:DemoData in appsettings.json must be false, otherwise the demo buildings are created again when the API starts.
    ===================================================================================================== */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -44,7 +48,8 @@ INSERT @wipe (name) VALUES
  (N'refill_alert'),(N'refill_purchase_invoice'),(N'refill_request'),(N'refill_schedule'),(N'refill_stage_history'),
  (N'refill_supplier_payment'),(N'refresh_token'),(N'service_request'),(N'tank_level_history'),(N'tank_refill'),
  (N'unit'),(N'vendor_bill'),(N'vendor_bill_item'),(N'vendor_contact'),(N'vendor_payment'),
- (N'vendor_payment_allocation'),(N'visit_checklist_item'),(N'visit_finding'),(N'voucher');
+ (N'vendor_payment_allocation'),(N'visit_checklist_item'),(N'visit_finding'),(N'voucher'),
+ (N'cylinder_delivery'),(N'cylinder_delivery_line'),(N'premises_cylinder'),(N'tanker_movement'),(N'employee_pay'),(N'employee_record');
 
 -- ignore any table that doesn't exist in this database
 DELETE w FROM @wipe w WHERE OBJECT_ID(N'dbo.' + QUOTENAME(w.name)) IS NULL;

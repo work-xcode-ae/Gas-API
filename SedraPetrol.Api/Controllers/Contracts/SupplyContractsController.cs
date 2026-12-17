@@ -20,7 +20,9 @@ public class SupplyContractsController : ApiControllerBase
     public record UpdateInput(DateOnly? StartDate, DateOnly? EndDate, bool AutoRenew, short? RenewalPeriodMonths, decimal? DepositAmount,
         bool DepositPaid, DateOnly? DepositDate, string? Terms);
     public record DetailsInput(string? ServiceType, string? UsageType, bool BillByEmail, bool BillByPost, short? BillingCycleMonths);
-    public record TerminateInput(DateOnly? Date, string? Reason, decimal? ClosingReading, bool IssueFinalInvoice = false);
+    /// <summary>Iban / BankName / AccountName: the tenant's account for the final settlement (M-08, optional at this step).</summary>
+    public record TerminateInput(DateOnly? Date, string? Reason, decimal? ClosingReading, bool IssueFinalInvoice = false,
+        string? Iban = null, string? BankName = null, string? AccountName = null);
     public record ActivateInput(decimal? OpeningReading, DateTimeOffset? OpeningReadingDate);
     public record RenewInput(DateOnly? NewEndDate, int? Months);
     public record GenerateInput(DateOnly PeriodStart, DateOnly PeriodEnd, bool Issue = true, DateOnly? IssueDate = null);
@@ -91,6 +93,7 @@ public class SupplyContractsController : ApiControllerBase
     public async Task<IActionResult> Update(long id, [FromBody] UpdateInput input)
     {
         var c = await Load(id);
+        ContractGuard.EnsureNotSigned(c);
         if (input.StartDate != null) c.StartDate = input.StartDate.Value;
         if (input.EndDate != null && input.EndDate < c.StartDate) throw new AppException("End date must be after the start date.");
         c.EndDate = input.EndDate; c.AutoRenew = input.AutoRenew; c.RenewalPeriodMonths = input.RenewalPeriodMonths;
@@ -104,6 +107,7 @@ public class SupplyContractsController : ApiControllerBase
     public async Task<IActionResult> SetDetails(long id, [FromBody] DetailsInput input)
     {
         var c = await Load(id);
+        ContractGuard.EnsureNotSigned(c);
         c.ServiceTypeId = string.IsNullOrWhiteSpace(input.ServiceType) ? null : await LkId(LookupTypes.ContractServiceType, input.ServiceType.Trim());
         c.UsageTypeId = string.IsNullOrWhiteSpace(input.UsageType) ? null : await LkId(LookupTypes.ContractUsageType, input.UsageType.Trim());
         c.BillByEmail = input.BillByEmail; c.BillByPost = input.BillByPost;
@@ -120,6 +124,7 @@ public class SupplyContractsController : ApiControllerBase
     public async Task<IActionResult> SetTerms(long id, [FromBody] TermsInput input)
     {
         var c = await Load(id);
+        ContractGuard.EnsureNotSigned(c);
         await Contracts.SetTermsAsync(c.Id, input.Items ?? new());
         Activity.Log("supply_contract", c.Id, "update", $"Terms updated – {c.ContractNo}", null, c.BranchId);
         await Db.SaveChangesAsync();
@@ -142,6 +147,7 @@ public class SupplyContractsController : ApiControllerBase
         var c = await Load(id);
         await using var tx = await Db.Database.BeginTransactionAsync();
         var invoiceId = await Contracts.TerminateAsync(c, input.Date ?? Today, input.Reason, input.ClosingReading, input.IssueFinalInvoice);
+        await SaveSettlementAccountAsync(c, input.Iban, input.BankName, input.AccountName);
         await tx.CommitAsync();
         return Ok(new { c.Id, invoiceId });
     }
@@ -192,6 +198,7 @@ public class SupplyContractsController : ApiControllerBase
         var c = await Load(id);
         if (await Lookups.CodeAsync(c.StatusId) != "draft") throw new BusinessRuleException("Only draft contracts can be deleted. Terminate the contract instead.");
         if (await Db.Invoices.AnyAsync(i => i.ContractId == id)) throw new BusinessRuleException("The contract has invoices.");
+        ContractGuard.EnsureNotSigned(c);
         Db.SupplyContracts.Remove(c);
         await Db.SaveChangesAsync();
         return NoContent();
@@ -208,19 +215,23 @@ public class SupplyContractsController : ApiControllerBase
     }
 
     [HttpPost("{id:long}/fees")]
+    [RequirePermission("contracts.manage"), RequirePermission(ContractGuard.PricePermission)]
     public async Task<IActionResult> AddFees(long id, [FromBody] List<ContractService.FeeInput> fees)
     {
         var c = await Load(id);
+        ContractGuard.EnsureNotSigned(c);
         await Contracts.AddFeesAsync(c, fees);
         return NoContent();
     }
 
     /// <summary>Change a fee. To change a price from a date, end the old fee (effectiveTo) and add a new one.</summary>
     [HttpPut("{id:long}/fees/{feeId:long}")]
+    [RequirePermission("contracts.manage"), RequirePermission(ContractGuard.PricePermission)]
     public async Task<IActionResult> UpdateFee(long id, long feeId, [FromBody] ContractService.FeeInput input)
     {
         var f = await Db.ContractFees.FirstOrDefaultAsync(x => x.Id == feeId && x.ContractId == id) ?? throw new NotFoundException("ContractFee", feeId);
         if (input.Amount < 0) throw new AppException("Fee amounts cannot be negative.");
+        ContractGuard.EnsureNotSigned(await Load(id));
         f.Amount = input.Amount;
         if (input.Cycle != null || input.CycleId != null) f.CycleId = (await Lk(LookupTypes.FeeCycle, input.CycleId, input.Cycle, true, "cycle"))!.Value;
         if (input.EffectiveFrom != null) f.EffectiveFrom = input.EffectiveFrom.Value;
@@ -230,9 +241,11 @@ public class SupplyContractsController : ApiControllerBase
     }
 
     [HttpDelete("{id:long}/fees/{feeId:long}")]
+    [RequirePermission("contracts.manage"), RequirePermission(ContractGuard.PricePermission)]
     public async Task<IActionResult> DeleteFee(long id, long feeId)
     {
         var f = await Db.ContractFees.FirstOrDefaultAsync(x => x.Id == feeId && x.ContractId == id) ?? throw new NotFoundException("ContractFee", feeId);
+        ContractGuard.EnsureNotSigned(await Load(id));
         Db.ContractFees.Remove(f);
         await Db.SaveChangesAsync();
         return NoContent();
@@ -253,7 +266,29 @@ public class SupplyContractsController : ApiControllerBase
 
     // ------------------------------------------------------------------ security deposit at move-out
 
-    public record SettleDepositInput(DateOnly? Date, bool ApplyToInvoices = true, bool Refund = true, string? RefundMethod = null, string? Reference = null, string? Notes = null);
+    public record SettleDepositInput(DateOnly? Date, bool ApplyToInvoices = true, bool Refund = true, string? RefundMethod = null, string? Reference = null, string? Notes = null,
+        string? Iban = null, string? BankName = null, string? AccountName = null);
+
+    /// <summary>
+    /// M-08: the tenant's IBAN for the final settlement — kept on the contract (what was used for this settlement) and in the
+    /// customer's bank accounts. Empty values change nothing.
+    /// </summary>
+    private async Task SaveSettlementAccountAsync(SupplyContract c, string? iban, string? bankName, string? accountName)
+    {
+        if (string.IsNullOrWhiteSpace(iban)) return;
+        var error = ContactValidation.IbanError(iban);
+        if (error != null) throw new AppException(error);
+        iban = iban.Replace(" ", "").Replace("-", "").ToUpperInvariant();
+        bankName = string.IsNullOrWhiteSpace(bankName) ? null : bankName.Trim();
+        accountName = string.IsNullOrWhiteSpace(accountName) ? null : accountName.Trim();
+        c.SettlementIban = iban; c.SettlementBankName = bankName ?? c.SettlementBankName; c.SettlementAccountName = accountName ?? c.SettlementAccountName;
+        var accounts = await Db.PartyBankAccounts.Where(b => b.PartyId == c.TenantId).ToListAsync();
+        var same = accounts.FirstOrDefault(b => string.Equals(b.Iban?.Replace(" ", ""), iban, StringComparison.OrdinalIgnoreCase));
+        if (same == null)
+            Db.PartyBankAccounts.Add(new PartyBankAccount { PartyId = c.TenantId, Iban = iban, BankName = bankName, AccountName = accountName, IsDefault = accounts.All(b => !b.IsDefault), IsActive = true });
+        else { same.BankName = bankName ?? same.BankName; same.AccountName = accountName ?? same.AccountName; same.IsActive = true; }
+        await Db.SaveChangesAsync();
+    }
 
     private async Task<long?> DepositAccountIdAsync(long branchId)
     {
@@ -278,7 +313,11 @@ public class SupplyContractsController : ApiControllerBase
         var held = acc == null ? 0 : await DepositHeldAsync(c, acc.Value);
         var open = await Billing.OpenInvoicesAsync(c.TenantId);
         var owed = open.Sum(o => o.Balance);
-        return Ok(new { c.DepositAmount, held, owed, canSettle = !c.IsActive && held > 0, applicable = Math.Min(held, owed), refundable = Math.Max(0, held - Math.Min(held, owed)) });
+        // the account for the refund: the one recorded for this settlement, else the customer's default account
+        var bank = await Db.PartyBankAccounts.AsNoTracking().Where(b => b.PartyId == c.TenantId && b.IsActive && b.Iban != null).OrderByDescending(b => b.IsDefault).ThenByDescending(b => b.Id)
+            .Select(b => new { b.Iban, b.BankName, b.AccountName }).FirstOrDefaultAsync();
+        var account = c.SettlementIban != null ? new { Iban = (string?)c.SettlementIban, BankName = c.SettlementBankName, AccountName = c.SettlementAccountName } : bank;
+        return Ok(new { account, c.DepositAmount, held, owed, canSettle = !c.IsActive && held > 0, applicable = Math.Min(held, owed), refundable = Math.Max(0, held - Math.Min(held, owed)) });
     }
 
     /// <summary>
@@ -300,6 +339,7 @@ public class SupplyContractsController : ApiControllerBase
         var ar = await parties.AccountIdAsync(c.TenantId) ?? throw new BusinessRuleException("The customer has no ledger account.");
 
         await using var tx = await Db.Database.BeginTransactionAsync();
+        await SaveSettlementAccountAsync(c, input.Iban, input.BankName, input.AccountName);
         decimal applied = 0, refunded = 0; string? receiptNo = null;
         if (input.ApplyToInvoices)
         {
@@ -332,6 +372,9 @@ public class SupplyContractsController : ApiControllerBase
             refunded = BillingService.R2(held - applied);
             if (refunded > 0)
             {
+                // M-08: a bank transfer needs the tenant's IBAN
+                if (input.RefundMethod == "bank_transfer" && string.IsNullOrWhiteSpace(input.Iban) && c.SettlementIban == null)
+                    throw new AppException("The tenant's IBAN is required to refund the deposit by bank transfer. رقم الآيبان للمستأجر مطلوب لإعادة التأمين بتحويل بنكي.", code: "iban_required");
                 var companyId = await Db.Branches.Where(b => b.Id == c.BranchId).Select(b => b.CompanyId).FirstAsync();
                 var methodId = await Lk(LookupTypes.PaymentMethod, null, input.RefundMethod ?? "cash", field: "refundMethod");
                 var cash = await Db.AccountMappings.Where(m => m.CompanyId == companyId && m.SourceType == MappingSources.Payment && m.IsActive && m.SourceKeyId == methodId)
@@ -414,7 +457,8 @@ public class SupplyContractsController : ApiControllerBase
                 openingReading = opening?.ReadingValue, openingReadDate = opening?.ReadingDate, closingReading = closing?.ReadingValue, closingReadDate = closing?.ReadingDate,
                 consumption = cr.Sum(x => x.Consumption ?? 0),
                 balanceAmount = b.Outstanding, overdueAmount = b.Overdue, invoiced = b.Invoiced, paid = b.Paid, paymentStatus = b.PaymentStatus,
-                r.C.AutoRenew, renewalPeriod = r.C.RenewalPeriodMonths, r.C.Terms, r.C.TerminatedAt,
+                r.C.AutoRenew, renewalPeriod = r.C.RenewalPeriodMonths, r.C.Terms, r.C.TerminatedAt, r.C.IsSigned, r.C.SignedOn,
+                r.C.SettlementIban, r.C.SettlementBankName, r.C.SettlementAccountName,
             };
         }).ToList();
     }
@@ -422,4 +466,10 @@ public class SupplyContractsController : ApiControllerBase
 
 [Route("api/contract-fees")]
 [PermissionModule("contracts")]
-public class ContractFeesController : CrudController<ContractFee> { }
+public class ContractFeesController : CrudController<ContractFee>
+{
+    private async Task Guard(long contractId) { ContractGuard.EnsurePrice(Me); await ContractGuard.EnsureNotSignedAsync(Db, contractId); }
+    protected override Task OnCreatingAsync(ContractFee entity) => Guard(entity.ContractId);
+    protected override async Task OnUpdatingAsync(ContractFee existing, ContractFee incoming) { await Guard(existing.ContractId); if (incoming.ContractId != existing.ContractId) await Guard(incoming.ContractId); }
+    protected override Task OnDeletingAsync(ContractFee entity) => Guard(entity.ContractId);
+}

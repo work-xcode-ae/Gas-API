@@ -45,6 +45,7 @@ public class PremisesServiceController : ApiControllerBase
     {
         var p = await Site(id);
         if (!p.IsActive) throw new BusinessRuleException($"{p.Code} is inactive.");
+        if (p.BuildingId == null) throw new BusinessRuleException($"{p.Code} is not linked to a building. Service requests need a building. المطعم غير مرتبط بمبنى.");
         if (string.IsNullOrWhiteSpace(input.Description)) throw new AppException("Description is required.");
         var (amc, reason) = await ValidAmc(p);
         if (amc == null) throw new BusinessRuleException(reason!, "no_valid_amc");
@@ -54,7 +55,7 @@ public class PremisesServiceController : ApiControllerBase
         var assigned = input.AssignedTo != null || input.AssignedVendorId != null;
         var r = new ServiceRequest
         {
-            BranchId = p.BranchId, RequestNo = await Numbers.NextAsync(NumberPrefixes.ServiceRequest), BuildingId = p.BuildingId, UnitId = p.UnitId,
+            BranchId = p.BranchId, RequestNo = await Numbers.NextAsync(NumberPrefixes.ServiceRequest), BuildingId = p.BuildingId.Value, UnitId = p.UnitId,
             TenantId = tenantId, Description = input.Description.Trim(),
             PriorityId = await Lk(LookupTypes.Priority, null, input.Priority ?? "medium", field: "priority"),
             AssignedTo = input.AssignedTo, AssignedVendorId = input.AssignedVendorId, RequestedAt = DateTimeOffset.UtcNow,

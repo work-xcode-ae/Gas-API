@@ -49,10 +49,13 @@ public class PremisesController : ApiControllerBase
         string? Community, string? PlotNo, string? VillaNo, string? MakaniNo, short? Bedrooms, string? Notes,
         List<BuildingsController.TankInput>? Tanks, ContractInput? Contract);
 
-    public record RestaurantInput(long BuildingId, long? UnitId, string? NameEn, string? NameAr, OwnerRef? Owner,
+    public record RestaurantInput(long? BuildingId, long? UnitId, string? NameEn, string? NameAr, OwnerRef? Owner,
         string? TradeName, string? TradeLicenseNo, DateOnly? TradeLicenseExpiry, int? SeatingCapacity, int? BurnersCount,
         long? KitchenTypeId, string? KitchenType, string? Cuisine, string? OperatingHours, string? Notes,
-        List<SignatoryInput>? Signatories, List<BuildingsController.TankInput>? Tanks, ContractInput? Contract);
+        List<SignatoryInput>? Signatories, List<BuildingsController.TankInput>? Tanks, ContractInput? Contract,
+        // M-10: standalone restaurant (no building) with its own branch and address; gas by cylinders
+        long? BranchId = null, string? SupplyMode = null, long? CityId = null, string? Area = null, string? Street = null, string? Address = null,
+        List<CylindersController.PriceInput>? Cylinders = null);
 
     public record ActiveInput(bool IsActive);
     public record TerminateInput(DateOnly? Date, string? Reason);
@@ -68,6 +71,7 @@ public class PremisesController : ApiControllerBase
     public async Task<IActionResult> List([FromQuery] PageQuery q, [FromQuery] string? type, [FromQuery] long? buildingId, [FromQuery] long? branchId,
         [FromQuery] bool? active, CancellationToken ct)
     {
+        await LoadLookups();
         await Billing.LinkVillaHostTanksAsync();
         var activeContract = await Lookups.IdOrNullAsync(LookupTypes.ContractStatus, "active");
         var query = Scoped(Db.Premises.AsNoTracking());
@@ -107,10 +111,16 @@ public class PremisesController : ApiControllerBase
         var ids = page.Items.Select(x => x.Id).ToList();
         var ready = (await Billing.RefillsAsync(onlyReady: true, branchIds: BranchScope())).Where(r => ids.Contains(r.PremisesId))
             .GroupBy(r => r.PremisesId).ToDictionary(g => g.Key, g => g.Count());
+        var modes = await Db.Restaurants.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => new { r.Id, r.SupplyMode, r.Area }).ToDictionaryAsync(r => r.Id, ct);
+        var held = await Db.CylinderDeliveryLines.AsNoTracking().Where(l => ids.Contains(l.Delivery!.PremisesId) && l.Delivery.Status == "delivered").GroupBy(l => l.Delivery!.PremisesId)
+            .Select(g => new { g.Key, Qty = g.Sum(l => l.DeliveredQty - l.ReturnedQty) }).ToDictionaryAsync(g => g.Key, g => g.Qty, ct);
+        foreach (var o in await Db.PremisesCylinders.AsNoTracking().Where(c => ids.Contains(c.PremisesId)).GroupBy(c => c.PremisesId).Select(g => new { g.Key, Qty = g.Sum(c => c.OpeningQty) }).ToListAsync(ct))
+            held[o.Key] = held.GetValueOrDefault(o.Key) + o.Qty;
         var items = page.Items.Select(x => (object)new
         {
+            supplyMode = modes.GetValueOrDefault(x.Id)?.SupplyMode, cylindersHeld = held.GetValueOrDefault(x.Id),
             x.Id, type = x.PremisesType, x.Code, name = Loc(x.NameEn, x.NameAr), x.NameEn, x.NameAr,
-            x.BranchId, branch = Loc(x.BranchEn, x.BranchAr), x.BuildingId, x.BuildingCode, building = Loc(x.BuildingEn, x.BuildingAr), x.Zone,
+            x.BranchId, branch = Loc(x.BranchEn, x.BranchAr), x.BuildingId, x.BuildingCode, building = Loc(x.BuildingEn, x.BuildingAr), zone = AreaLabel(x.Zone ?? modes.GetValueOrDefault(x.Id)?.Area),
             x.UnitId, x.UnitNo, x.OwnerPartyId, owner = Loc(x.OwnerEn, x.OwnerAr), x.OwnerPhone,
             x.Tanks, capacityLitres = x.Cap ?? 0, levelLitres = x.Level ?? 0,
             levelPct = x.Cap > 0 ? Math.Round((x.Level ?? 0) / x.Cap.Value * 100, 1) : (decimal?)null,
@@ -140,6 +150,8 @@ public class PremisesController : ApiControllerBase
         {
             total = await query.CountAsync(ct),
             active = await query.CountAsync(p => p.IsActive, ct),
+            standalone = await query.CountAsync(p => p.BuildingId == null, ct),
+            cylinder = await Db.Restaurants.CountAsync(r => r.SupplyMode == SupplyModes.Cylinder && r.IsActive && query.Any(p => p.Id == r.Id), ct),
             withContract = await query.CountAsync(p => Db.DeliveryContracts.Any(c => c.PremisesId == p.Id && c.StatusId == activeContract), ct),
             tanks = await tanks.CountAsync(ct),
             lowTanks = await tanks.CountAsync(t => t.CapacityLitres > 0 && (t.CurrentLevelLitres ?? 0) * 100 / t.CapacityLitres < TankRules.LowLevelPercent, ct),
@@ -158,7 +170,7 @@ public class PremisesController : ApiControllerBase
     {
         var query = Scoped(Db.Premises.AsNoTracking());
         if (branchId != null) query = query.Where(p => p.BranchId == branchId);
-        var list = await query.Select(p => new { p.Id, p.BuildingId, p.PremisesType }).ToListAsync(ct);
+        var list = await query.Where(p => p.BuildingId != null).Select(p => new { p.Id, p.BuildingId, p.PremisesType }).ToListAsync(ct);
         return Ok(list.GroupBy(p => p.BuildingId).Select(g => new
         {
             buildingId = g.Key,
@@ -194,7 +206,7 @@ public class PremisesController : ApiControllerBase
             building = b == null ? null : new
             {
                 b.Id, b.Code, name = Loc(b.NameEn, b.NameAr), b.NameEn, b.NameAr, b.CityId, city = Loc(b.City?.NameEn, b.City?.NameAr),
-                b.Zone, b.Street, b.PoBox, b.Address, b.Latitude, b.Longitude, buildingType = Code(b.BuildingTypeId), buildingTypeLabel = Label(b.BuildingTypeId),
+                zone = AreaLabel(b.Zone), b.Street, b.PoBox, b.Address, b.Latitude, b.Longitude, buildingType = Code(b.BuildingTypeId), buildingTypeLabel = Label(b.BuildingTypeId),
             },
             unit = unit == null ? null : new { unit.Id, unit.UnitNo, unit.FloorNo },
             owner = owner == null ? null : new
@@ -202,9 +214,10 @@ public class PremisesController : ApiControllerBase
                 owner.Id, owner.PartyCode, name = Loc(owner.NameEn, owner.NameAr), owner.NameEn, owner.NameAr, owner.Phone, owner.Email,
                 owner.EmiratesId, owner.TradeLicenseNo, trn = owner.TaxNumber, isCustomer,
             },
-            villa = p is Villa v ? new { v.Community, v.PlotNo, v.VillaNo, v.MakaniNo, v.Bedrooms } : null,
+            villa = p is Villa v ? new { community = AreaLabel(v.Community), v.PlotNo, v.VillaNo, v.MakaniNo, v.Bedrooms } : null,
             restaurant = p is Restaurant r ? new
             {
+                r.SupplyMode, r.CityId, city = r.CityId == null ? null : await Db.Cities.Where(c => c.Id == r.CityId).Select(c => IsEnglish ? c.NameEn : c.NameAr).FirstOrDefaultAsync(ct), area = AreaLabel(r.Area), r.Street, r.Address,
                 r.TradeName, r.TradeLicenseNo, r.TradeLicenseExpiry, r.SeatingCapacity, r.BurnersCount,
                 r.KitchenTypeId, kitchenType = Code(r.KitchenTypeId), kitchenTypeLabel = Label(r.KitchenTypeId), r.Cuisine, r.OperatingHours,
             } : null,
@@ -234,6 +247,7 @@ public class PremisesController : ApiControllerBase
             StatusId = await Lookups.IdOrNullAsync(LookupTypes.BuildingStatus, "active"),
         };
         ApplyVillaBuilding(b, input);
+        b.Zone = await AreaAsync(input.Zone ?? input.Community, b.Zone);
         Db.Buildings.Add(b);
         await Db.SaveChangesAsync();
 
@@ -242,6 +256,7 @@ public class PremisesController : ApiControllerBase
 
         var v = new Villa { Code = code, BranchId = branchId, BuildingId = b.Id, OwnerPartyId = ownerId, IsActive = true };
         ApplyVilla(v, input);
+        v.Community = await AreaAsync(input.Community, v.Community);
         Db.Villas.Add(v);
         await Db.SaveChangesAsync();
 
@@ -272,7 +287,9 @@ public class PremisesController : ApiControllerBase
         if (string.IsNullOrWhiteSpace(input.NameAr) && string.IsNullOrWhiteSpace(input.NameEn)) throw new AppException("The villa name is required.");
         var b = await Db.Buildings.FirstAsync(x => x.Id == v.BuildingId);
         ApplyVillaBuilding(b, input);
+        b.Zone = await AreaAsync(input.Zone ?? input.Community, b.Zone);
         ApplyVilla(v, input);
+        v.Community = await AreaAsync(input.Community, v.Community);
         if (input.Owner != null)
         {
             var ownerId = await ResolveOwner(input.Owner, v.BranchId, "villa owner");
@@ -291,14 +308,14 @@ public class PremisesController : ApiControllerBase
     private static void ApplyVillaBuilding(Building b, VillaInput i)
     {
         b.NameEn = i.NameEn?.Trim(); b.NameAr = i.NameAr?.Trim();
-        b.CityId = i.CityId; b.Zone = i.Zone ?? i.Community; b.Street = i.Street; b.PoBox = i.PoBox; b.Address = i.Address;
+        b.CityId = i.CityId; b.Street = i.Street; b.PoBox = i.PoBox; b.Address = i.Address;
         b.Latitude = i.Latitude; b.Longitude = i.Longitude; b.Notes = i.Notes;
     }
 
     private static void ApplyVilla(Villa v, VillaInput i)
     {
         v.NameEn = i.NameEn?.Trim(); v.NameAr = i.NameAr?.Trim(); v.Notes = i.Notes;
-        v.Community = i.Community; v.PlotNo = i.PlotNo; v.VillaNo = i.VillaNo; v.MakaniNo = i.MakaniNo; v.Bedrooms = i.Bedrooms;
+        v.PlotNo = i.PlotNo; v.VillaNo = i.VillaNo; v.MakaniNo = i.MakaniNo; v.Bedrooms = i.Bedrooms;
     }
 
     // ------------------------------------------------------------------ restaurant
@@ -309,18 +326,24 @@ public class PremisesController : ApiControllerBase
     {
         if (string.IsNullOrWhiteSpace(input.NameAr) && string.IsNullOrWhiteSpace(input.NameEn) && string.IsNullOrWhiteSpace(input.TradeName))
             throw new AppException("The restaurant name is required.");
-        var b = await Db.Buildings.FirstOrDefaultAsync(x => x.Id == input.BuildingId) ?? throw new NotFoundException("Building", input.BuildingId);
-        EnsureBranchAccess(b.BranchId);
-        if (await Db.Premises.AnyAsync(p => p.BuildingId == b.Id && p.PremisesType == PremisesTypes.Villa))
+        // M-10: the building is optional — without one the restaurant is standalone
+        var b = input.BuildingId is > 0 ? await Db.Buildings.FirstOrDefaultAsync(x => x.Id == input.BuildingId) ?? throw new NotFoundException("Building", input.BuildingId) : null;
+        var branchId = b?.BranchId ?? RequireBranch(input.BranchId);
+        if (b == null && !await Db.Branches.AnyAsync(x => x.Id == branchId)) throw new AppException("Choose the branch. اختر الفرع.");
+        EnsureBranchAccess(branchId);
+        if (b != null && await Db.Premises.AnyAsync(p => p.BuildingId == b.Id && p.PremisesType == PremisesTypes.Villa))
             throw new BusinessRuleException("This building is a villa. Restaurants are added to buildings.");
-        await CheckUnit(b.Id, input.UnitId, null);
+        await CheckUnit(b?.Id, input.UnitId, null);
+        var mode = (input.SupplyMode ?? SupplyModes.Tank).Trim().ToLowerInvariant();
+        if (mode == SupplyModes.Cylinder && input.Tanks is { Count: > 0 }) throw new AppException("A restaurant supplied by cylinders has no tank. Choose the tank supply to add tanks.");
+        if (mode == SupplyModes.Cylinder && input.Contract != null) throw new AppException("The price-per-litre contract is for restaurants with a tank. Cylinders use the price per cylinder.");
         await using var tx = await Db.Database.BeginTransactionAsync();
 
-        var ownerId = await ResolveOwner(input.Owner, b.BranchId, "restaurant owner");
+        var ownerId = await ResolveOwner(input.Owner, branchId, "restaurant owner");
         var r = new Restaurant
         {
             Code = await Numbers.NextAsync(RestaurantCodePrefix, yearly: false, padding: 3),
-            BranchId = b.BranchId, BuildingId = b.Id, OwnerPartyId = ownerId, IsActive = true,
+            BranchId = branchId, BuildingId = b?.Id, OwnerPartyId = ownerId, IsActive = true,
         };
         await ApplyRestaurant(r, input);
         Db.Restaurants.Add(r);
@@ -337,6 +360,7 @@ public class PremisesController : ApiControllerBase
         await Db.SaveChangesAsync();
 
         foreach (var t in input.Tanks ?? new()) await CreateSiteTank(r, t);
+        if (input.Cylinders != null) await CylindersController.SavePricesAsync(this, r, input.Cylinders);
         await Db.SaveChangesAsync();
 
         long? contractId = null;
@@ -347,7 +371,7 @@ public class PremisesController : ApiControllerBase
             contractId = (await CreateContract(r, input.Contract, sigId)).Id;
         }
 
-        Activity.Log(PremisesTypes.Restaurant, r.Id, "create", $"Restaurant {r.Code} added to building {b.Code}", b.Id, b.BranchId);
+        Activity.Log(PremisesTypes.Restaurant, r.Id, "create", b == null ? $"Standalone restaurant {r.Code} added" : $"Restaurant {r.Code} added to building {b.Code}", b?.Id, branchId);
         await Db.SaveChangesAsync();
         await tx.CommitAsync();
         await Parties.EnsureAccountAsync(ownerId);
@@ -359,7 +383,15 @@ public class PremisesController : ApiControllerBase
     {
         var r = await Db.Restaurants.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("Restaurant", id);
         EnsureBranchAccess(r.BranchId);
-        if (input.BuildingId != 0 && input.BuildingId != r.BuildingId) throw new BusinessRuleException("A restaurant cannot be moved to another building. Add it to the other building instead.");
+        if (input.BuildingId is > 0 && input.BuildingId != r.BuildingId && r.BuildingId != null) throw new BusinessRuleException("A restaurant cannot be moved to another building. Add it to the other building instead.");
+        if (input.BuildingId is > 0 && r.BuildingId == null)
+        {
+            // a standalone restaurant can be linked to a building later
+            var b = await Db.Buildings.FirstOrDefaultAsync(x => x.Id == input.BuildingId) ?? throw new NotFoundException("Building", input.BuildingId);
+            if (b.BranchId != r.BranchId) throw new BusinessRuleException("The building belongs to another branch.");
+            if (await Db.Premises.AnyAsync(p => p.BuildingId == b.Id && p.PremisesType == PremisesTypes.Villa)) throw new BusinessRuleException("This building is a villa. Restaurants are added to buildings.");
+            r.BuildingId = b.Id;
+        }
         await CheckUnit(r.BuildingId, input.UnitId, r.Id);
         await ApplyRestaurant(r, input);
         if (input.Owner != null) r.OwnerPartyId = await ResolveOwner(input.Owner, r.BranchId, "restaurant owner");
@@ -369,16 +401,26 @@ public class PremisesController : ApiControllerBase
 
     private async Task ApplyRestaurant(Restaurant r, RestaurantInput i)
     {
-        r.NameEn = (i.NameEn ?? i.TradeName)?.Trim(); r.NameAr = i.NameAr?.Trim(); r.Notes = i.Notes; r.UnitId = i.UnitId;
+        r.NameEn = (i.NameEn ?? (NameLanguage.EnglishError(i.TradeName) == null ? i.TradeName : null))?.Trim(); r.NameAr = i.NameAr?.Trim(); r.Notes = i.Notes; r.UnitId = i.UnitId;
         r.TradeName = i.TradeName?.Trim(); r.TradeLicenseNo = i.TradeLicenseNo?.Trim(); r.TradeLicenseExpiry = i.TradeLicenseExpiry;
+        if (i.SupplyMode != null)
+        {
+            var mode = i.SupplyMode.Trim().ToLowerInvariant();
+            if (!SupplyModes.All.Contains(mode)) throw new AppException("supplyMode must be tank or cylinder.");
+            if (r.Id != 0 && mode == SupplyModes.Cylinder && r.SupplyMode != mode && await Db.PremisesTanks.AnyAsync(l => l.PremisesId == r.Id))
+                throw new BusinessRuleException("The restaurant has a tank. Remove it before switching to cylinders. لدى المطعم خزان — احذفه قبل التحويل إلى الأسطوانات.");
+            r.SupplyMode = mode;
+        }
+        r.CityId = i.CityId; r.Area = await AreaAsync(i.Area, r.Area); r.Street = i.Street?.Trim(); r.Address = i.Address?.Trim();
         if (i.SeatingCapacity < 0 || i.BurnersCount < 0) throw new AppException("Seating and burners cannot be negative.");
         r.SeatingCapacity = i.SeatingCapacity; r.BurnersCount = i.BurnersCount; r.Cuisine = i.Cuisine; r.OperatingHours = i.OperatingHours;
         r.KitchenTypeId = await Lk("KITCHEN_TYPE", i.KitchenTypeId, i.KitchenType, field: "kitchenType");
     }
 
-    private async Task CheckUnit(long buildingId, long? unitId, long? selfId)
+    private async Task CheckUnit(long? buildingId, long? unitId, long? selfId)
     {
         if (unitId == null) return;
+        if (buildingId == null) throw new AppException("Choose the building of the unit first.");
         if (!await Db.Units.AnyAsync(u => u.Id == unitId && u.BuildingId == buildingId)) throw new AppException("The unit does not belong to this building.");
         if (await Db.Premises.AnyAsync(p => p.UnitId == unitId && p.Id != selfId)) throw new BusinessRuleException("Another restaurant is already linked to this unit.");
     }
@@ -409,6 +451,7 @@ public class PremisesController : ApiControllerBase
         if (await Db.DeliveryContracts.AnyAsync(c => c.PremisesId == id)) throw new BusinessRuleException("It has delivery contracts. Deactivate it instead.");
         if (await Db.PremisesRefillInvoices.AnyAsync(x => x.PremisesId == id)) throw new BusinessRuleException("It has refill invoices. Deactivate it instead.");
         if (await Db.AmcContracts.AnyAsync(x => x.PremisesId == id)) throw new BusinessRuleException("It has maintenance contracts. Deactivate it instead.");
+        if (await Db.CylinderDeliveries.AnyAsync(x => x.PremisesId == id)) throw new BusinessRuleException("It has cylinder deliveries. Deactivate it instead.");
         var links = await Db.PremisesTanks.Where(l => l.PremisesId == id).ToListAsync();
         var tankIds = links.Select(l => l.TankId).ToList();
         if (await Db.RefillRequests.AnyAsync(r => tankIds.Contains(r.TankId))) throw new BusinessRuleException("Its tanks have refills. Deactivate it instead.");
@@ -608,6 +651,8 @@ public class PremisesController : ApiControllerBase
         var c = await Db.DeliveryContracts.FirstOrDefaultAsync(x => x.Id == contractId) ?? throw new NotFoundException("DeliveryContract", contractId);
         EnsureBranchAccess(c.BranchId);
         var p = await Db.Premises.FirstAsync(x => x.Id == c.PremisesId);
+        ContractGuard.EnsureNotSigned(c);
+        if (input.PricePerLitre != c.PricePerLitre || input.TaxRateId != c.TaxRateId) ContractGuard.EnsurePrice(Me);
         await ApplyContract(c, p, input, input.SignatoryId);
         await EnsureNoOverlap(c);
         await HttpContext.RequestServices.GetRequiredService<ContractService>().SetTermsAsync(c.Id, input.TermItems);
@@ -714,7 +759,7 @@ public class PremisesController : ApiControllerBase
             x.c.BuildingId, x.c.StartDate, x.c.EndDate, x.c.AutoRenew, x.c.RenewalPeriodMonths, x.c.TerminatedAt,
             status = Code(x.c.StatusId), statusLabel = Label(x.c.StatusId), x.c.IsActive,
             x.c.PricePerLitre, x.c.TaxRateId, taxCode = x.Tax, x.c.PaymentTermsDays,
-            x.c.CustomerPartyId, customer = Loc(x.CustEn, x.CustAr), x.c.SignatoryId, x.c.SignedByName, x.c.SignedDate, x.c.Notes,
+            x.c.CustomerPartyId, customer = Loc(x.CustEn, x.CustAr), x.c.SignatoryId, x.c.SignedByName, x.c.SignedDate, x.c.IsSigned, x.c.SignedOn, x.c.Notes,
             invoicedTotal = x.Invoiced, invoicedLitres = x.Litres,
             terms = terms.Where(t => t.ContractId == x.c.Id).Select(t => new { t.Id, templateId = t.SourceId, t.Category, text = t.TextAr, t.IsCustom, t.IsModified }),
         }).ToList();

@@ -67,6 +67,19 @@ public partial class RefillRequest : AuditableEntity
     [Required]
     public string RequestType { get; set; } = RefillRequestTypes.Building;
 
+    /// <summary>M-03: created by the system when the tank reached the refill level.</summary>
+    [Column("is_auto")]
+    public bool IsAuto { get; set; }
+
+    /// <summary>M-03: waiting for the building's NOC / Istifa; the purchase order cannot be issued while on hold.</summary>
+    [Column("on_hold")]
+    public bool OnHold { get; set; }
+
+    /// <summary>e.g. noc:expired,istifa:missing</summary>
+    [Column("hold_reason")]
+    [MaxLength(300)]
+    public string? HoldReason { get; set; }
+
     // ---- navigation properties (not serialized) ----
     [ForeignKey(nameof(BranchId)), JsonIgnore]
     public Branch? Branch { get; set; }

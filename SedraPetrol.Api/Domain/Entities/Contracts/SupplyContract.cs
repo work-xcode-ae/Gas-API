@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
@@ -54,6 +55,19 @@ public partial class SupplyContract : Contract
     /// <summary>Free-text terms / remarks of the tenancy (the structured terms are in <c>contract_term</c>).</summary>
     [Column("terms")]
     public string? Terms { get; set; }
+
+    // ---- final settlement (M-08): the tenant's account the remaining deposit is returned to ----
+    [Column("settlement_iban")]
+    [MaxLength(34)]
+    public string? SettlementIban { get; set; }
+
+    [Column("settlement_bank_name")]
+    [MaxLength(150)]
+    public string? SettlementBankName { get; set; }
+
+    [Column("settlement_account_name")]
+    [MaxLength(150)]
+    public string? SettlementAccountName { get; set; }
 
     // ---- navigation properties (not serialized) ----
     [ForeignKey(nameof(TenantId)), JsonIgnore]

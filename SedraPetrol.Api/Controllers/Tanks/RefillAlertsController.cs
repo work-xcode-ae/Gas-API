@@ -76,20 +76,23 @@ public class RefillAlertsController : ApiControllerBase
     }
 
     /// <summary>"noc:expired,istifa:missing" → readable text in the request language.</summary>
-    private string? ReasonText(string? reason)
+    private string? ReasonText(string? reason) => ReasonText(reason, IsEnglish);
+
+    internal static string? ReasonText(string? reason, bool isEnglish)
     {
+        string Loc(string en, string ar) => isEnglish ? en : ar;
         if (string.IsNullOrWhiteSpace(reason)) return null;
-        string Doc(string d) => d == RefillAlertService.CertNoc ? Loc("NOC", "شهادة عدم الممانعة")! : Loc("Istifa", "الاستيفاء")!;
+        string Doc(string d) => d == RefillAlertService.CertNoc ? Loc("NOC", "شهادة عدم الممانعة") : Loc("Istifa", "الاستيفاء");
         string Problem(string p) => p switch
         {
-            "missing" => Loc("missing", "غير موجودة")!,
-            "expired" => Loc("expired", "منتهية")!,
-            "not_yet_valid" => Loc("not valid yet", "لم تبدأ صلاحيتها بعد")!,
-            "pending" => Loc("not issued yet", "قيد الإصدار")!,
-            "no_expiry" => Loc("no expiry date", "بدون تاريخ انتهاء")!,
+            "missing" => Loc("missing", "غير موجودة"),
+            "expired" => Loc("expired", "منتهية"),
+            "not_yet_valid" => Loc("not valid yet", "لم تبدأ صلاحيتها بعد"),
+            "pending" => Loc("not issued yet", "قيد الإصدار"),
+            "no_expiry" => Loc("no expiry date", "بدون تاريخ انتهاء"),
             _ => p,
         };
-        return string.Join(IsEnglish ? "; " : " — ", reason.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(part =>
+        return string.Join(isEnglish ? "; " : " — ", reason.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(part =>
         {
             var kv = part.Split(':');
             return $"{Doc(kv[0])} {Problem(kv.Length > 1 ? kv[1] : "")}";

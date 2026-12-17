@@ -149,6 +149,7 @@ public partial class AppDbContext : DbContext
         ConfigureIndexes(modelBuilder);
         ConfigurePremises(modelBuilder);   // Restaurants & Villas (new tables only) — see AppDbContext.Premises.cs
         ConfigureRefilling(modelBuilder);  // UAT R2-04 Refilling Requests (new tables + refill_request.request_type) — see AppDbContext.Refilling.cs
+        ConfigureManagement(modelBuilder); // Management review Dec 2026 (cylinders, tankers, employee pay) — see AppDbContext.Management.cs
         // Note: non-nullable defaults (is_active = true, vat_rate = 5 ...) are set by property initialisers
         // in the entity classes. A database DEFAULT on a bool would make EF skip an explicit "false" on insert.
     }
@@ -467,12 +468,19 @@ public partial class AppDbContext : DbContext
             e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(prop).IsModified);
         string? LookupCode(long? id) => id == null ? null : LookupValues.Find(id.Value)?.Code;
         void Check(string? error) { if (error != null) throw new AppException(error); }
+        // M-02: Arabic fields take Arabic text, English fields take English text (new / changed values only)
+        void CheckNames(EntityEntry e, string? ar, string? en)
+        {
+            if (Touched(e, "NameAr")) Check(NameLanguage.ArabicError(ar));
+            if (Touched(e, "NameEn")) Check(NameLanguage.EnglishError(en));
+        }
 
         foreach (var e in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified).ToList())
         {
             switch (e.Entity)
             {
                 case Party p:
+                    CheckNames(e, p.NameAr, p.NameEn);
                     if (Touched(e, nameof(Party.Phone))) Check(ContactValidation.PhoneError(p.Phone));
                     // UAT-15: one party per Emirates ID / trade licence
                     if (Touched(e, nameof(Party.EmiratesId)) && PartyKeys.Norm(p.EmiratesId) is { } eidKey)
@@ -498,7 +506,14 @@ public partial class AppDbContext : DbContext
                 case BankAccount b when Touched(e, nameof(BankAccount.Iban)):
                     Check(ContactValidation.IbanError(b.Iban));
                     break;
+                case Building b: CheckNames(e, b.NameAr, b.NameEn); break;
+                case Premises p: CheckNames(e, p.NameAr, p.NameEn); break;
+                case GasStation g: CheckNames(e, g.NameAr, g.NameEn); break;
+                case SupplyContract sc when Touched(e, nameof(SupplyContract.SettlementIban)):
+                    Check(ContactValidation.IbanError(sc.SettlementIban));
+                    break;
                 case PremisesSignatory s:
+                    CheckNames(e, s.NameAr, s.NameEn);
                     if (Touched(e, nameof(PremisesSignatory.Phone))) Check(ContactValidation.PhoneError(s.Phone));
                     if (Touched(e, nameof(PremisesSignatory.EmiratesId))) Check(ContactValidation.EmiratesIdError(s.EmiratesId));
                     break;

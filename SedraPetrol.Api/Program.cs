@@ -12,6 +12,16 @@ using SedraPetrol.Api.Services;
 var builder = WebApplication.CreateBuilder(args);
 var cfg = builder.Configuration;
 
+// ---------- Test system (R2-05) ----------
+// ASPNETCORE_ENVIRONMENT=Uat runs the test system on its own database, storage folder and token key. It refuses to start on a live database,
+// whatever the configuration says, so a test entry can never reach production.
+if (builder.Environment.IsEnvironment("Uat"))
+{
+    var testDb = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(cfg.GetConnectionString("SedraPetrol")).InitialCatalog;
+    if (string.IsNullOrWhiteSpace(testDb) || (cfg.GetSection("ProductionDatabases").Get<string[]>() ?? new[] { "SedraPetrol" }).Contains(testDb, StringComparer.OrdinalIgnoreCase))
+        throw new InvalidOperationException($"The test system (Uat) cannot use the live database '{testDb}'. Set ConnectionStrings:SedraPetrol in appsettings.Uat.json to the test database.");
+}
+
 // ---------- Database ----------
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
@@ -138,7 +148,7 @@ app.UseCors("portal");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
-app.MapGet("/health", () => Results.Ok(new { status = "ok", time = DateTimeOffset.UtcNow })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName, time = DateTimeOffset.UtcNow })).AllowAnonymous();
 
 // demo buildings / tenants / invoices for presentations (Seed:DemoData = true); runs once, in the background, after the API is up
 if (cfg.GetValue<bool>("Seed:DemoData"))

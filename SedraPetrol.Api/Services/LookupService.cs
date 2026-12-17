@@ -22,7 +22,7 @@ public static class LookupTypes
         SrStatus = "SR_STATUS", VisitType = "VISIT_TYPE", VisitStatus = "VISIT_STATUS", VisitChecklist = "VISIT_CHECKLIST", VisitFrequency = "VISIT_FREQUENCY",
         Severity = "SEVERITY", AmcStatus = "AMC_STATUS", AmcTermType = "AMC_TERM_TYPE", AmcPaymentStatus = "AMC_PAYMENT_STATUS",
         ScopeItemType = "SCOPE_ITEM_TYPE", CdCertType = "CD_CERT_TYPE", CdStatus = "CD_STATUS", CdRenewalStatus = "CD_RENEWAL_STATUS",
-        AccountType = "ACCOUNT_TYPE", JournalStatus = "JOURNAL_STATUS", BillStatus = "BILL_STATUS", Nationality = "NATIONALITY";
+        AccountType = "ACCOUNT_TYPE", JournalStatus = "JOURNAL_STATUS", BillStatus = "BILL_STATUS", Nationality = "NATIONALITY", Area = "AREA";
 }
 
 public record LookupInfo(long Id, string TypeCode, string Code, string? NameEn, string? NameAr, int SortOrder, long? ParentId, bool IsActive);
