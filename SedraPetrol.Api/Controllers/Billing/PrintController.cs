@@ -152,7 +152,7 @@ public class PrintController : ApiControllerBase
             x.TenantId, TEn = x.Tenant!.Party!.NameEn, TAr = x.Tenant.Party!.NameAr, TCode = x.Tenant.Party!.PartyCode, TPhone = x.Tenant.Party!.Phone, TEmail = x.Tenant.Party!.Email,
             TPoBox = x.Tenant.Party!.PoBox, TEid = x.Tenant.Party!.EmiratesId, TCityEn = x.Tenant.Party!.City!.NameEn, TCityAr = x.Tenant.Party!.City!.NameAr,
             BCode = x.Building!.Code, BEn = x.Building.NameEn, BAr = x.Building.NameAr, BCityEn = x.Building.City!.NameEn, BCityAr = x.Building.City!.NameAr,
-            UnitNo = x.Unit!.UnitNo, x.Unit.FloorNo,
+            UnitNo = x.Unit!.UnitNo, x.Unit.FloorNo, x.Unit.FloorLabel,
             x.ServiceTypeId, x.UsageTypeId, x.BillByEmail, x.BillByPost, x.BillingCycleMonths,
         }).FirstOrDefaultAsync(ct) ?? throw new NotFoundException("SupplyContract", id);
         EnsureBranchAccess(c.BranchId);
@@ -181,7 +181,7 @@ public class PrintController : ApiControllerBase
                 contacts = phones.Select(p => new { type = Code(p.ContactTypeId), p.Value }),
             },
             building = new { code = c.BCode, nameEn = c.BEn, nameAr = c.BAr, cityEn = c.BCityEn, cityAr = c.BCityAr },
-            unitNo = c.UnitNo, floor = c.FloorNo, meterNo,
+            unitNo = c.UnitNo, floor = FloorName.Of(c.FloorLabel, c.FloorNo), meterNo,
             fees = fees.Select(f => new { type = Code(f.FeeTypeId), typeLabel = Label(f.FeeTypeId), cycle = Code(f.CycleId), f.Amount, f.EffectiveFrom }),
             terms = await TermsAsync("supply", id, ct),
             serviceTypes = await OptionsAsync(LookupTypes.ContractServiceType),

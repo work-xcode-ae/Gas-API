@@ -13,15 +13,15 @@ namespace SedraPetrol.Api.Controllers;
 [PermissionModule("buildings")]
 public class UnitsController : ApiControllerBase
 {
-    public record UnitInput(long? BuildingId, string? No, int? Floor, long? UnitTypeId, string? Type, decimal? Area, short? Bedrooms, short? Bathrooms,
+    public record UnitInput(long? BuildingId, string? No, [property: System.Text.Json.Serialization.JsonConverter(typeof(StringOrNumberJsonConverter))] string? Floor, long? UnitTypeId, string? Type, decimal? Area, short? Bedrooms, short? Bathrooms,
         decimal? Rent, long? StatusId, string? Status, DateOnly? LastInspectionDate, string? Notes);
 
     public record BulkUnitsInput(long BuildingId, List<UnitInput> Units);
 
-    public record UnitDto(long Id, string Key, long BuildingId, string? BuildingCode, string? BuildingName, string No, int? Floor,
+    public record UnitDto(long Id, string Key, long BuildingId, string? BuildingCode, string? BuildingName, string No, string? Floor,
         string? Type, string? TypeLabel, decimal? Area, short? Bedrooms, short? Bathrooms, decimal? Rent, string? Status, string? StatusLabel,
         long? TenantId, string? Tenant, long? ContractId, string? ContractNo, long? MeterId, string? Meter, DateOnly? LastInspectionDate, string? Notes,
-        bool IsActive = true, string? MeterStatus = null, string? MeterStatusLabel = null);
+        bool IsActive = true, string? MeterStatus = null, string? MeterStatusLabel = null, int? FloorSort = null);
 
     public record ActiveInput(bool IsActive, string? Reason);
 
@@ -31,14 +31,15 @@ public class UnitsController : ApiControllerBase
     /// </summary>
     [HttpGet]
     public async Task<ActionResult<PagedResult<UnitDto>>> List([FromQuery] PageQuery q, [FromQuery] long? buildingId, [FromQuery] long? branchId,
-        [FromQuery] string? status, [FromQuery] string? type, [FromQuery] int? floor, [FromQuery] bool vacantOnly = false, [FromQuery] bool withoutMeter = false,
+        [FromQuery] string? status, [FromQuery] string? type, [FromQuery] string? floor, [FromQuery] bool vacantOnly = false, [FromQuery] bool withoutMeter = false,
         CancellationToken ct = default)
     {
         await LoadLookups();
         var query = Db.Units.AsNoTracking().Where(u => Me.IsAdmin || Me.BranchIds.Count == 0 || Me.BranchIds.Contains(u.Building!.BranchId));
         if (buildingId != null) query = query.Where(u => u.BuildingId == buildingId);
         if (branchId != null) query = query.Where(u => u.Building!.BranchId == branchId);
-        if (floor != null) query = query.Where(u => u.FloorNo == floor);
+        var floorName = FloorName.Normalize(floor);
+        if (floorName != null) query = query.Where(u => u.FloorLabel == floorName);
         if (!string.IsNullOrEmpty(type)) { var t = await Lookups.IdOrNullAsync(LookupTypes.UnitType, type); query = query.Where(u => u.UnitTypeId == t); }
         if (!string.IsNullOrEmpty(status)) { var s = await Lookups.IdOrNullAsync(LookupTypes.UnitStatus, status); query = query.Where(u => u.StatusId == s); }
         if (vacantOnly) query = query.Where(u => !Db.SupplyContracts.Any(c => c.UnitId == u.Id && c.IsActive));
@@ -53,7 +54,7 @@ public class UnitsController : ApiControllerBase
         {
             "no" or "unitno" => q.Desc ? query.OrderByDescending(u => u.UnitNo) : query.OrderBy(u => u.UnitNo),
             "id" => q.Desc ? query.OrderByDescending(u => u.Id) : query.OrderBy(u => u.Id),
-            _ => query.OrderBy(u => u.BuildingId).ThenBy(u => u.FloorNo).ThenBy(u => u.UnitNo),
+            _ => query.OrderBy(u => u.BuildingId).ThenBy(u => u.FloorSort).ThenBy(u => u.UnitNo),
         };
 
         var page = await Project(query).ToPagedAsync(q, ct);
@@ -176,7 +177,7 @@ public class UnitsController : ApiControllerBase
         if (no != u.UnitNo && await Db.Units.AnyAsync(x => x.BuildingId == u.BuildingId && x.UnitNo == no && x.Id != id))
             throw new BusinessRuleException($"Unit {no} already exists in this building.");
         u.UnitNo = no;
-        u.FloorNo = input.Floor;
+        SetFloor(u, input.Floor);
         u.UnitTypeId = await Lk(LookupTypes.UnitType, input.UnitTypeId, input.Type, field: "type");
         if (input.StatusId != null || input.Status != null) u.StatusId = await Lk(LookupTypes.UnitStatus, input.StatusId, input.Status, field: "status");
         u.AreaSqm = input.Area; u.Bedrooms = input.Bedrooms; u.Bathrooms = input.Bathrooms; u.RentAmount = input.Rent;
@@ -225,14 +226,23 @@ public class UnitsController : ApiControllerBase
             throw new BusinessRuleException($"Unit {no} already exists in this building.");
         var unit = new Unit
         {
-            BuildingId = buildingId, UnitNo = no, FloorNo = i.Floor,
+            BuildingId = buildingId, UnitNo = no,
             UnitTypeId = await lookups.ResolveAsync(LookupTypes.UnitType, i.UnitTypeId, i.Type ?? "residential", field: "type"),
             StatusId = await lookups.ResolveAsync(LookupTypes.UnitStatus, i.StatusId, i.Status ?? "vacant", field: "status"),
             AreaSqm = i.Area, Bedrooms = i.Bedrooms, Bathrooms = i.Bathrooms, RentAmount = i.Rent, LastInspectionDate = i.LastInspectionDate,
             Notes = i.Notes, IsActive = true,
         };
+        SetFloor(unit, i.Floor);
         db.Units.Add(unit);
         return unit;
+    }
+
+    /// <summary>Store the floor name the user typed (G, GF, M, P1, 7 …) with its order and numeric value.</summary>
+    internal static void SetFloor(Unit u, string? floor)
+    {
+        u.FloorLabel = FloorName.Normalize(floor);
+        u.FloorSort = FloorName.SortKey(u.FloorLabel);
+        u.FloorNo = FloorName.Number(u.FloorLabel);
     }
 
     private record Row(Unit U, string? BCode, string? BNameEn, string? BNameAr, long? ContractId, string? ContractNo, long? TenantId,
@@ -251,9 +261,9 @@ public class UnitsController : ApiControllerBase
         var occupied = r.ContractId != null;
         var status = Code(r.U.StatusId) ?? (occupied ? "occupied" : "vacant");
         if (occupied && status == "vacant") status = "occupied";
-        return new UnitDto(r.U.Id, r.U.Id.ToString(), r.U.BuildingId, r.BCode, Loc(r.BNameEn, r.BNameAr), r.U.UnitNo, r.U.FloorNo,
+        return new UnitDto(r.U.Id, r.U.Id.ToString(), r.U.BuildingId, r.BCode, Loc(r.BNameEn, r.BNameAr), r.U.UnitNo, FloorName.Of(r.U.FloorLabel, r.U.FloorNo),
             Code(r.U.UnitTypeId), Label(r.U.UnitTypeId), r.U.AreaSqm, r.U.Bedrooms, r.U.Bathrooms, r.U.RentAmount, status, Label(r.U.StatusId),
             r.TenantId, Loc(r.TenantEn, r.TenantAr), r.ContractId, r.ContractNo, r.MeterId, r.MeterNo, r.U.LastInspectionDate, r.U.Notes, r.U.IsActive,
-            r.MeterId == null ? null : Code(r.MeterStatusId), r.MeterId == null ? null : Label(r.MeterStatusId));
+            r.MeterId == null ? null : Code(r.MeterStatusId), r.MeterId == null ? null : Label(r.MeterStatusId), r.U.FloorSort);
     }
 }

@@ -17,8 +17,18 @@ public partial class Unit : AuditableEntity
     [Required]
     public string UnitNo { get; set; } = string.Empty;
 
+    /// <summary>Numeric floor (G = 0, B2 = −2). Null for named floors such as M or P1 — use <see cref="FloorLabel"/>.</summary>
     [Column("floor_no")]
     public int? FloorNo { get; set; }
+
+    /// <summary>Floor name as written in the UAE: G, GF, M, P1, B1, 7, PH, R … (see <c>Common/FloorName</c>).</summary>
+    [Column("floor_label")]
+    [MaxLength(10)]
+    public string? FloorLabel { get; set; }
+
+    /// <summary>Order of the floor from the bottom of the building to the top (FloorName.SortKey).</summary>
+    [Column("floor_sort")]
+    public int? FloorSort { get; set; }
 
     [Column("unit_type_id")]
     public long? UnitTypeId { get; set; }

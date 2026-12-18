@@ -42,7 +42,7 @@ public class TenantsController : ApiControllerBase
                 .Select(c => new CRow
                 {
                     Id = c.Id, ContractNo = c.ContractNo, StartDate = c.StartDate, EndDate = c.EndDate, DepositPaid = c.DepositPaid, UnitId = c.UnitId!.Value,
-                    UnitNo = c.Unit!.UnitNo, FloorNo = c.Unit.FloorNo, BuildingId = c.Unit.BuildingId, BCode = c.Unit.Building!.Code,
+                    UnitNo = c.Unit!.UnitNo, FloorNo = c.Unit.FloorNo, FloorLabel = c.Unit.FloorLabel, BuildingId = c.Unit.BuildingId, BCode = c.Unit.Building!.Code,
                     BEn = c.Unit.Building.NameEn, BAr = c.Unit.Building.NameAr,
                     MeterNo = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => a.Meter!.MeterNo).FirstOrDefault(),
                     MeterId = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => (long?)a.MeterId).FirstOrDefault(),
@@ -70,7 +70,7 @@ public class TenantsController : ApiControllerBase
             t.Id, code = t.Party!.PartyCode, name = Loc(t.Party!.NameEn, t.Party!.NameAr), t.Party!.NameEn, t.Party!.NameAr, avatar = Initials(t.Party!.NameAr ?? t.Party!.NameEn), t.Party!.Phone, t.Party!.Email, t.Party!.EmiratesId,
             nationality = Label(t.Party!.NationalityId), t.IsActive, t.BranchId,
             contractId = c?.Id, contractNo = c?.ContractNo, contractStart = c?.StartDate, contractEnd = c?.EndDate,
-            depositPaid = c?.DepositPaid, unitId = c?.UnitId, unit = c?.UnitNo, floor = c?.FloorNo,
+            depositPaid = c?.DepositPaid, unitId = c?.UnitId, unit = c?.UnitNo, floor = c == null ? null : FloorName.Of(c.FloorLabel, c.FloorNo),
             buildingId = c?.BuildingId, buildingCode = c?.BCode, building = c == null ? null : Loc(c.BEn, c.BAr),
             meterId = c?.MeterId, meterNo = c?.MeterNo,
             invoiced = b?.Invoiced ?? 0, paid = b?.Paid ?? 0, balance = b?.Outstanding ?? 0, overdue = b?.Overdue ?? 0, paymentStatus = b?.PaymentStatus ?? "paid",
@@ -121,7 +121,7 @@ public class TenantsController : ApiControllerBase
         var t = await Db.Tenants.AsNoTracking().Include(x => x.Party!.City).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Tenant", id);
         EnsureBranchAccess(t.BranchId);
         var contracts = await Db.SupplyContracts.AsNoTracking().Where(c => c.TenantId == id).OrderByDescending(c => c.IsActive).ThenByDescending(c => c.StartDate)
-            .Select(c => new { c.Id, c.ContractNo, c.StatusId, c.IsActive, c.StartDate, c.EndDate, c.DepositAmount, c.DepositPaid, c.UnitId, c.Unit!.UnitNo, c.Unit.FloorNo, c.Unit.RentAmount,
+            .Select(c => new { c.Id, c.ContractNo, c.StatusId, c.IsActive, c.StartDate, c.EndDate, c.DepositAmount, c.DepositPaid, c.UnitId, c.Unit!.UnitNo, c.Unit.FloorNo, c.Unit.FloorLabel, c.Unit.RentAmount,
                                c.Unit.BuildingId, BCode = c.Unit.Building!.Code, BEn = c.Unit.Building.NameEn, BAr = c.Unit.Building.NameAr,
                                MeterId = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => (long?)a.MeterId).FirstOrDefault(),
                                MeterNo = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => a.Meter!.MeterNo).FirstOrDefault() })
@@ -138,7 +138,7 @@ public class TenantsController : ApiControllerBase
             t.Id, code = t.Party!.PartyCode, name = Loc(t.Party!.NameEn, t.Party!.NameAr), t.Party!.NameEn, t.Party!.NameAr, avatar = Initials(t.Party!.NameAr ?? t.Party!.NameEn),
             t.Party!.Phone, t.Party!.Email, t.Party!.EmiratesId, nationality = Label(t.Party!.NationalityId), nationalityCode = Code(t.Party!.NationalityId), t.Party!.NationalityId,
             dob = t.Party!.DateOfBirth, t.Party!.CityId, city = Loc(t.Party!.City?.NameEn, t.Party!.City?.NameAr), t.Party!.Address, t.IsActive, t.BranchId, t.CreatedAt,
-            unitId = current?.UnitId, unit = current?.UnitNo, floor = current?.FloorNo, rent = current?.RentAmount,
+            unitId = current?.UnitId, unit = current?.UnitNo, floor = current == null ? null : FloorName.Of(current.FloorLabel, current.FloorNo), rent = current?.RentAmount,
             buildingId = current?.BuildingId, buildingCode = current?.BCode, building = current == null ? null : Loc(current.BEn, current.BAr),
             meterId = current?.MeterId, meterNo = current?.MeterNo,
             contractId = current?.Id, contractNo = current?.ContractNo, contractStart = current?.StartDate, contractEnd = current?.EndDate, depositPaid = current?.DepositPaid,
@@ -267,6 +267,7 @@ public class TenantsController : ApiControllerBase
         public long UnitId { get; init; }
         public string? UnitNo { get; init; }
         public int? FloorNo { get; init; }
+        public string? FloorLabel { get; init; }
         public long BuildingId { get; init; }
         public string? BCode { get; init; }
         public string? BEn { get; init; }

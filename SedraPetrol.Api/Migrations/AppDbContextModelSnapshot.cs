@@ -7558,9 +7558,18 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("created_by");
 
+                    b.Property<string>("FloorLabel")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("floor_label");
+
                     b.Property<int?>("FloorNo")
                         .HasColumnType("int")
                         .HasColumnName("floor_no");
+
+                    b.Property<int?>("FloorSort")
+                        .HasColumnType("int")
+                        .HasColumnName("floor_sort");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit")

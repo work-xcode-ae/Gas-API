@@ -408,6 +408,7 @@ public class SupplyContractsController : ApiControllerBase
         public string? TenantAr { get; init; }
         public string? UnitNo { get; init; }
         public int? Floor { get; init; }
+        public string? FloorLabel { get; init; }
         public long BuildingId { get; init; }
         public string? BCode { get; init; }
         public string? BEn { get; init; }
@@ -419,7 +420,7 @@ public class SupplyContractsController : ApiControllerBase
     /// <summary>The meter shown on a contract is the unit's currently installed meter (meters belong to units, not tenants).</summary>
     private IQueryable<Row> Project(IQueryable<SupplyContract> q) => q.Select(c => new Row
     {
-        C = c, TenantEn = c.Tenant!.Party!.NameEn, TenantAr = c.Tenant.Party!.NameAr, UnitNo = c.Unit!.UnitNo, Floor = c.Unit.FloorNo, BuildingId = c.Unit.BuildingId,
+        C = c, TenantEn = c.Tenant!.Party!.NameEn, TenantAr = c.Tenant.Party!.NameAr, UnitNo = c.Unit!.UnitNo, Floor = c.Unit.FloorNo, FloorLabel = c.Unit.FloorLabel, BuildingId = c.Unit.BuildingId,
         BCode = c.Unit.Building!.Code, BEn = c.Unit.Building.NameEn, BAr = c.Unit.Building.NameAr,
         MeterId = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => (long?)a.MeterId).FirstOrDefault(),
         MeterNo = Db.MeterAssignments.Where(a => a.UnitId == c.UnitId && a.ToDate == null).Select(a => a.Meter!.MeterNo).FirstOrDefault(),
@@ -447,7 +448,7 @@ public class SupplyContractsController : ApiControllerBase
             var closing = cr.LastOrDefault(x => x.ReadingTypeId == closingType);
             return (object)new
             {
-                r.C.Id, r.C.ContractNo, tenantId = r.C.TenantId, tenant = Loc(r.TenantEn, r.TenantAr), unitId = r.C.UnitId, unit = r.UnitNo, floor = r.Floor,
+                r.C.Id, r.C.ContractNo, tenantId = r.C.TenantId, tenant = Loc(r.TenantEn, r.TenantAr), unitId = r.C.UnitId, unit = r.UnitNo, floor = FloorName.Of(r.FloorLabel, r.Floor),
                 buildingId = r.BuildingId, buildingCode = r.BCode, building = Loc(r.BEn, r.BAr), meterId = r.MeterId, meter = r.MeterNo,
                 r.C.StartDate, r.C.EndDate, status = Code(r.C.StatusId), statusLabel = Label(r.C.StatusId), r.C.IsActive,
                 monthlyFee = cf.Where(f => Code(f.CycleId) == "monthly").Sum(f => f.Amount), currency = aed,

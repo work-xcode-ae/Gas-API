@@ -291,6 +291,7 @@ public class MetersController : ApiControllerBase
         public long? UnitId { get; init; }
         public string? UnitNo { get; init; }
         public int? Floor { get; init; }
+        public string? FloorLabel { get; init; }
         public long? BuildingId { get; init; }
         public string? BCode { get; init; }
         public string? BEn { get; init; }
@@ -302,7 +303,7 @@ public class MetersController : ApiControllerBase
         let a = Db.MeterAssignments.Where(a => a.MeterId == m.Id && a.ToDate == null).FirstOrDefault()
         select new Row
         {
-            M = m, UnitId = a == null ? null : a.UnitId, UnitNo = a == null ? null : a.Unit!.UnitNo, Floor = a == null ? null : a.Unit!.FloorNo,
+            M = m, UnitId = a == null ? null : a.UnitId, UnitNo = a == null ? null : a.Unit!.UnitNo, Floor = a == null ? null : a.Unit!.FloorNo, FloorLabel = a == null ? null : a.Unit!.FloorLabel,
             BuildingId = a == null ? null : a.Unit!.BuildingId, BCode = a == null ? null : a.Unit!.Building!.Code,
             BEn = a == null ? null : a.Unit!.Building!.NameEn, BAr = a == null ? null : a.Unit!.Building!.NameAr,
         };
@@ -329,7 +330,7 @@ public class MetersController : ApiControllerBase
             var c = r.UnitId == null ? null : contracts.FirstOrDefault(x => x.UnitId == r.UnitId);
             return (object)new
             {
-                r.M.Id, meterNo = r.M.MeterNo, serial = r.M.SerialNo, unitId = r.UnitId, unit = r.UnitNo, floor = r.Floor,
+                r.M.Id, meterNo = r.M.MeterNo, serial = r.M.SerialNo, unitId = r.UnitId, unit = r.UnitNo, floor = FloorName.Of(r.FloorLabel, r.Floor),
                 buildingId = r.BuildingId, buildingCode = r.BCode, building = Loc(r.BEn, r.BAr),
                 type = Code(r.M.MeterTypeId), typeLabel = Label(r.M.MeterTypeId), status = Code(r.M.StatusId), statusLabel = Label(r.M.StatusId),
                 purchaseCost = r.M.PurchaseCost, purchaseBillId = r.M.PurchaseBillId, purchaseDate = r.M.PurchaseDate, costLocation = r.M.CostLocation,

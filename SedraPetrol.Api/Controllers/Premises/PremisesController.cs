@@ -208,7 +208,7 @@ public class PremisesController : ApiControllerBase
                 b.Id, b.Code, name = Loc(b.NameEn, b.NameAr), b.NameEn, b.NameAr, b.CityId, city = Loc(b.City?.NameEn, b.City?.NameAr),
                 zone = AreaLabel(b.Zone), b.Street, b.PoBox, b.Address, b.Latitude, b.Longitude, buildingType = Code(b.BuildingTypeId), buildingTypeLabel = Label(b.BuildingTypeId),
             },
-            unit = unit == null ? null : new { unit.Id, unit.UnitNo, unit.FloorNo },
+            unit = unit == null ? null : new { unit.Id, unit.UnitNo, floorNo = FloorName.Of(unit.FloorLabel, unit.FloorNo) },
             owner = owner == null ? null : new
             {
                 owner.Id, owner.PartyCode, name = Loc(owner.NameEn, owner.NameAr), owner.NameEn, owner.NameAr, owner.Phone, owner.Email,
