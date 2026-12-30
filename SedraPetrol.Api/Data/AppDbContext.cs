@@ -149,6 +149,7 @@ public partial class AppDbContext : DbContext
         ConfigureIndexes(modelBuilder);
         ConfigurePremises(modelBuilder);   // Restaurants & Villas (new tables only) — see AppDbContext.Premises.cs
         ConfigureRefilling(modelBuilder);  // UAT R2-04 Refilling Requests (new tables + refill_request.request_type) — see AppDbContext.Refilling.cs
+        ConfigureCustomerApp(modelBuilder); // Customer mobile app logins — see AppDbContext.Customers.cs
         ConfigureManagement(modelBuilder); // Management review Dec 2026 (cylinders, tankers, employee pay) — see AppDbContext.Management.cs
         // Note: non-nullable defaults (is_active = true, vat_rate = 5 ...) are set by property initialisers
         // in the entity classes. A database DEFAULT on a bool would make EF skip an explicit "false" on insert.
@@ -331,7 +332,7 @@ public partial class AppDbContext : DbContext
     // Audit trail: every insert / update / delete of every table (mandatory, automatic)
     // ======================================================================
     private bool _writingTrail;
-    private static readonly HashSet<Type> NotAudited = new() { typeof(AuditTrail), typeof(AuditTrailLink), typeof(ActivityLog), typeof(NumberSequence), typeof(RefreshToken), typeof(Notification) };
+    private static readonly HashSet<Type> NotAudited = new() { typeof(AuditTrail), typeof(AuditTrailLink), typeof(ActivityLog), typeof(NumberSequence), typeof(RefreshToken), typeof(Notification), typeof(CustomerAccount), typeof(CustomerSession) };
     /// <summary>Reference tables that are not worth a history link (every row points to them).</summary>
     private static readonly HashSet<string> NoLinkTypes = new() { "LookupValue", "LookupType", "Branch", "Company", "Currency", "AppUser", "Emirate", "City", "GasType", "FiscalPeriod", "NumberSequence" };
     /// <summary>Second hop: rows that point to a unit / tank are also linked to its building.</summary>

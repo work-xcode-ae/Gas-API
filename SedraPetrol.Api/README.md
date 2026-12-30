@@ -193,3 +193,29 @@ If the schema changes, update the SQL script first, then update the matching ent
 The portal also has **Employees**, **Vehicles (fleet: fines, documents, driver history)** and **Assets** pages
 (not in the router yet). Those tables are not in schema v2.2, so there are no endpoints for them — add the
 tables to the DBML/SQL first, then controllers can follow the same pattern.
+
+---
+
+## 8. Customer mobile app (`/api/customer`)
+
+Customers sign in with the email on their customer record. Their logins (`customer_account`, `customer_session`) are separate from
+staff users: a customer token is refused by every staff endpoint, and a staff token by every customer endpoint.
+
+| Call | What it does |
+|---|---|
+| `POST /customer/auth/send-code` `{email}` | emails a 6-digit code (first password or forgotten password). Always `202`, known email or not |
+| `POST /customer/auth/reset-password` `{email, code, newPassword}` | sets the password, signs out other devices, returns tokens |
+| `POST /customer/auth/login` `{email, password}` | returns `{token, expiresAt, refreshToken, refreshExpiresAt}` |
+| `POST /customer/auth/refresh`, `/logout` `{refreshToken}` | new tokens (keep the new refresh token) / sign out |
+| `GET /customer/profile` | own information, amount due, overdue, customer care phone |
+| `GET /customer/contracts` | own gas contracts with their fees; empty list when there is none |
+| `GET /customer/meters` | meter of each active contract + last 24 readings |
+| `GET /customer/invoices?status=unpaid\|paid`, `GET /customer/invoices/{id}` | own issued invoices |
+
+- A code works once, for 15 minutes and 5 tries; at most one is sent a minute and 5 an hour. Five wrong passwords lock the login for 15 minutes.
+- **An email shared by two active customers cannot sign in** (the API logs a warning): give each customer their own email.
+- **Outgoing mail** must be set before codes can be sent: `Email:Host`, `Email:Port` (587 or 465), `Email:User`, `Email:From`, and the
+  password in the environment variable `Email__Password`, not in the file.
+
+**Tests**: `dotnet test` (needs SQL Server; it drops and creates the database `SedraPetrol_CustomerAppTests`). For a server other than
+localhost with Windows sign-in, set `TEST_SQL` to a connection string without a database.

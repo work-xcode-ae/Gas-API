@@ -51,6 +51,9 @@ builder.Services.AddScoped<FileStorageService>();
 builder.Services.AddScoped<DataSeeder>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<RefreshTokenService>();
+builder.Services.AddScoped<CustomerAuthService>();   // customer mobile app
+builder.Services.Configure<EmailOptions>(cfg.GetSection("Email"));
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<RefillAlertService>();
 builder.Services.AddHostedService<DailyJobsService>();
 builder.Services.AddHostedService<RefillAlertJob>();   // UAT R2-04.1: refill alerts gated on NOC + Istifa, every 15 min
@@ -84,7 +87,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             if (await SessionCheck.IsRevokedAsync(ctx.HttpContext.RequestServices, family)) ctx.Fail("Session revoked.");
         },
     };
-});
+}).AddJwtBearer(CustomerScheme.Name, o => CustomerScheme.Configure(o, jwt));
 builder.Services.AddAuthorization();
 
 // ---------- MVC ----------

@@ -2844,6 +2844,73 @@ namespace SedraPetrol.Api.Migrations
                     b.ToTable("currency");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerAccount", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("CodeAttempts")
+                        .HasColumnType("int")
+                        .HasColumnName("code_attempts");
+
+                    b.Property<DateTimeOffset?>("CodeExpiresAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("code_expires_at");
+
+                    b.Property<string>("CodeHash")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTimeOffset?>("CodeSentAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("code_sent_at");
+
+                    b.Property<DateTimeOffset?>("CodeWindowStart")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("code_window_start");
+
+                    b.Property<int>("CodesInWindow")
+                        .HasColumnType("int")
+                        .HasColumnName("codes_in_window");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<int>("FailedLogins")
+                        .HasColumnType("int")
+                        .HasColumnName("failed_logins");
+
+                    b.Property<DateTimeOffset?>("LastLoginAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("last_login_at");
+
+                    b.Property<DateTimeOffset?>("LockedUntil")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("locked_until");
+
+                    b.Property<string>("PasswordHash")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("password_hash");
+
+                    b.Property<long>("TenantId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "TenantId" }, "ux_customer_account_tenant")
+                        .IsUnique();
+
+                    b.ToTable("customer_account");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerRefund", b =>
                 {
                     b.Property<long>("Id")
@@ -3001,6 +3068,56 @@ namespace SedraPetrol.Api.Migrations
                     b.HasIndex("RefundId");
 
                     b.ToTable("customer_refund_source");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("account_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("PreviousTokenHash")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("previous_token_hash");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<DateTimeOffset>("RotatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("rotated_at");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("token_hash");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "AccountId" }, "ix_customer_session_account");
+
+                    b.HasIndex(new[] { "PreviousTokenHash" }, "ix_customer_session_previous");
+
+                    b.HasIndex(new[] { "TokenHash" }, "ux_customer_session_token")
+                        .IsUnique();
+
+                    b.ToTable("customer_session");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDelivery", b =>
@@ -9608,6 +9725,17 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("InvoiceItem");
                 });
 
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerAccount", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.Tenant", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Tenant");
+                });
+
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerRefund", b =>
                 {
                     b.HasOne("SedraPetrol.Api.Domain.Entities.Branch", "Branch")
@@ -9664,6 +9792,17 @@ namespace SedraPetrol.Api.Migrations
                     b.Navigation("Payment");
 
                     b.Navigation("Refund");
+                });
+
+            modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CustomerSession", b =>
+                {
+                    b.HasOne("SedraPetrol.Api.Domain.Entities.CustomerAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("SedraPetrol.Api.Domain.Entities.CylinderDelivery", b =>
