@@ -138,7 +138,35 @@ public class CustomerController : ApiControllerBase
         });
     }
 
+    // ------------------------------------------------------------------ PDF data (the app lays them out like the portal's printed forms)
+
+    /// <summary>The printed forms' data, from the same code as the portal's. Call it only after checking that the record is the customer's own.</summary>
+    private PrintController Forms => new() { ControllerContext = ControllerContext };
+
+    [HttpGet("invoices/{id:long}/print")]
+    public async Task<IActionResult> InvoicePrint(long id, CancellationToken ct)
+    {
+        if (!await (await MyInvoicesAsync()).AnyAsync(i => i.Id == id, ct)) throw new NotFoundException("Invoice", id);
+        return WithoutInvoiceNotes(await Forms.Invoice(id, ct));
+    }
+
+    [HttpGet("contracts/{id:long}/print")]
+    public async Task<IActionResult> ContractPrint(long id, CancellationToken ct)
+    {
+        if (!await MyContracts().AnyAsync(c => c.Id == id, ct)) throw new NotFoundException("SupplyContract", id);
+        return await Forms.SupplyContract(id, ct);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /// <summary>The staff's notes on an invoice are not printed on it, so the customer does not get them.</summary>
+    private IActionResult WithoutInvoiceNotes(IActionResult result)
+    {
+        var json = HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<JsonOptions>>().Value.JsonSerializerOptions;
+        var data = System.Text.Json.JsonSerializer.SerializeToNode(((OkObjectResult)result).Value, json)!;
+        data["invoice"]!.AsObject().Remove("notes");
+        return Ok(data);
+    }
 
     private IQueryable<SupplyContract> MyContracts()
     {

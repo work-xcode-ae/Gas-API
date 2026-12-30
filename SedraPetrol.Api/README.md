@@ -211,6 +211,7 @@ staff users: a customer token is refused by every staff endpoint, and a staff to
 | `GET /customer/contracts` | own gas contracts with their fees; empty list when there is none |
 | `GET /customer/meters` | meter of each active contract + last 24 readings |
 | `GET /customer/invoices?status=unpaid\|paid`, `GET /customer/invoices/{id}` | own issued invoices |
+| `GET /customer/invoices/{id}/print`, `GET /customer/contracts/{id}/print` | data of the printed invoice / contract, for the PDF |
 
 - A code works once, for 15 minutes and 5 tries; at most one is sent a minute and 5 an hour. Five wrong passwords lock the login for 15 minutes.
 - **An email shared by two active customers cannot sign in** (the API logs a warning): give each customer their own email.

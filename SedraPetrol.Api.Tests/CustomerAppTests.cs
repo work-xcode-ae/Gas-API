@@ -56,6 +56,22 @@ public class CustomerAppTests
     }
 
     [Fact]
+    public async Task Printed_forms_are_for_the_owner_only()
+    {
+        var (http, _) = await _api.SignIn(ApiFixture.NewTenantEmail);
+        var invoice = (await ApiFixture.Get(http, "/api/customer/invoices"))["items"]![0]!;
+        var contract = (await ApiFixture.Get(http, "/api/customer/contracts"))[0]!;
+        var form = await ApiFixture.Get(http, $"/api/customer/invoices/{invoice["id"]}/print");
+        Assert.Equal(invoice["invoiceNo"]!.GetValue<string>(), form["invoice"]!["invoiceNo"]!.GetValue<string>());
+        Assert.False(form["invoice"]!.AsObject().ContainsKey("notes"));
+        Assert.Equal(contract["contractNo"]!.GetValue<string>(), (await ApiFixture.Get(http, $"/api/customer/contracts/{contract["id"]}/print"))["contract"]!["contractNo"]!.GetValue<string>());
+
+        var (other, _) = await _api.SignIn(ApiFixture.OldTenantEmail);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/customer/invoices/{invoice["id"]}/print")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/customer/contracts/{contract["id"]}/print")).StatusCode);
+    }
+
+    [Fact]
     public async Task Draft_invoice_is_hidden_and_paid_filter_works()
     {
         var (http, _) = await _api.SignIn(ApiFixture.OldTenantEmail);
