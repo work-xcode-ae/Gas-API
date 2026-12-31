@@ -8878,13 +8878,27 @@ namespace SedraPetrol.Api.Migrations
                         .HasColumnType("decimal(14,2)")
                         .HasColumnName("deposit_amount");
 
+                    b.Property<bool>("DepositBeforeSystem")
+                        .HasColumnType("bit")
+                        .HasColumnName("deposit_before_system");
+
                     b.Property<DateOnly?>("DepositDate")
                         .HasColumnType("date")
                         .HasColumnName("deposit_date");
 
+                    b.Property<string>("DepositMethod")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("deposit_method");
+
                     b.Property<bool>("DepositPaid")
                         .HasColumnType("bit")
                         .HasColumnName("deposit_paid");
+
+                    b.Property<string>("DepositReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("deposit_reference");
 
                     b.Property<long?>("ServiceTypeId")
                         .HasColumnType("bigint")

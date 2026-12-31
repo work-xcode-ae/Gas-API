@@ -52,6 +52,23 @@ public partial class SupplyContract : Contract
     [Column("deposit_date")]
     public DateOnly? DepositDate { get; set; }
 
+    /// <summary>
+    /// The deposit was received before the company started on this system: DepositDate / DepositMethod / DepositReference keep the
+    /// original details, the ledger holds one opening entry (source <c>opening_deposit</c>) and no receipt is recorded.
+    /// </summary>
+    [Column("deposit_before_system")]
+    public bool DepositBeforeSystem { get; set; }
+
+    /// <summary>How the deposit was received (PAYMENT_METHOD code).</summary>
+    [Column("deposit_method")]
+    [MaxLength(30)]
+    public string? DepositMethod { get; set; }
+
+    /// <summary>Cheque / transfer / old receipt number of the deposit.</summary>
+    [Column("deposit_reference")]
+    [MaxLength(100)]
+    public string? DepositReference { get; set; }
+
     /// <summary>Free-text terms / remarks of the tenancy (the structured terms are in <c>contract_term</c>).</summary>
     [Column("terms")]
     public string? Terms { get; set; }

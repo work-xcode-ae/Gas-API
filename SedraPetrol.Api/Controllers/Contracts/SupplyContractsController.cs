@@ -24,7 +24,9 @@ public class SupplyContractsController : ApiControllerBase
     public record TerminateInput(DateOnly? Date, string? Reason, decimal? ClosingReading, bool IssueFinalInvoice = false,
         string? Iban = null, string? BankName = null, string? AccountName = null);
     public record ActivateInput(decimal? OpeningReading, DateTimeOffset? OpeningReadingDate);
-    public record RenewInput(DateOnly? NewEndDate, int? Months);
+    /// <summary>OpenEnded = no end date: the contract stays active until it is terminated.</summary>
+    public record RenewInput(DateOnly? NewEndDate, int? Months, bool OpenEnded = false);
+    public record DepositBeforeSystemInput(decimal? Amount, DateOnly? Date, string? Method, string? Reference);
     public record GenerateInput(DateOnly PeriodStart, DateOnly PeriodEnd, bool Issue = true, DateOnly? IssueDate = null);
 
     /// <summary>Contracts list (SupplyContractRecord). Filters: buildingId, tenantId, unitId, status, expiringInDays.</summary>
@@ -97,7 +99,8 @@ public class SupplyContractsController : ApiControllerBase
         if (input.StartDate != null) c.StartDate = input.StartDate.Value;
         if (input.EndDate != null && input.EndDate < c.StartDate) throw new AppException("End date must be after the start date.");
         c.EndDate = input.EndDate; c.AutoRenew = input.AutoRenew; c.RenewalPeriodMonths = input.RenewalPeriodMonths;
-        c.DepositAmount = input.DepositAmount; c.DepositPaid = input.DepositPaid; c.DepositDate = input.DepositDate; c.Terms = input.Terms;
+        if (!c.DepositBeforeSystem) { c.DepositAmount = input.DepositAmount; c.DepositPaid = input.DepositPaid; c.DepositDate = input.DepositDate; }
+        c.Terms = input.Terms;
         await Db.SaveChangesAsync();
         return NoContent();
     }
@@ -187,8 +190,48 @@ public class SupplyContractsController : ApiControllerBase
     public async Task<IActionResult> Renew(long id, [FromBody] RenewInput input)
     {
         var c = await Load(id);
-        await Contracts.RenewAsync(c, input.NewEndDate, input.Months);
-        return Ok(new { c.Id, c.EndDate });
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        await Contracts.RenewAsync(c, input.NewEndDate, input.Months, input.OpenEnded);
+        await tx.CommitAsync();
+        return Ok(new { c.Id, c.EndDate, c.IsActive });
+    }
+
+    /// <summary>For the new-contract form: can an invoice / receipt be posted on this date, and from which date are fiscal periods open?</summary>
+    [HttpGet("period-check")]
+    public async Task<IActionResult> PeriodCheck([FromQuery] long unitId, [FromQuery] DateOnly date)
+    {
+        var branchId = await Db.Units.Where(u => u.Id == unitId).Select(u => (long?)u.Building!.BranchId).FirstOrDefaultAsync() ?? throw new NotFoundException("Unit", unitId);
+        EnsureBranchAccess(branchId);
+        var (open, firstOpen) = await Contracts.PeriodOnAsync(branchId, date);
+        return Ok(new { date, open, firstOpen });
+    }
+
+    /// <summary>The deposit was received before the system: keep its original details and take it over as an opening balance (no receipt, once only).</summary>
+    [HttpPost("{id:long}/deposit-before-system")]
+    public async Task<IActionResult> DepositBeforeSystem(long id, [FromBody] DepositBeforeSystemInput input)
+    {
+        var c = await Load(id);
+        if (await Lookups.CodeAsync(c.StatusId) == "terminated") throw new BusinessRuleException("The contract is terminated. العقد منتهٍ (ملغي).");
+        if (input.Amount != null && input.Amount != c.DepositAmount)
+        {
+            if ((c.DepositAmount ?? 0) > 0) ContractGuard.EnsureNotSigned(c);
+            c.DepositAmount = input.Amount;
+        }
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        await Contracts.TakeOverDepositAsync(c, input.Date, input.Method, input.Reference);
+        await tx.CommitAsync();
+        return Ok(new { c.Id, c.DepositAmount, c.DepositPaid, c.DepositDate });
+    }
+
+    /// <summary>Undo «received before the system» (entered by mistake): the opening entry is reversed.</summary>
+    [HttpDelete("{id:long}/deposit-before-system")]
+    public async Task<IActionResult> UndoDepositBeforeSystem(long id)
+    {
+        var c = await Load(id);
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        await Contracts.UndoDepositTakeOverAsync(c);
+        await tx.CommitAsync();
+        return NoContent();
     }
 
     /// <summary>Only draft contracts can be deleted; active ones must be terminated.</summary>
@@ -198,6 +241,7 @@ public class SupplyContractsController : ApiControllerBase
         var c = await Load(id);
         if (await Lookups.CodeAsync(c.StatusId) != "draft") throw new BusinessRuleException("Only draft contracts can be deleted. Terminate the contract instead.");
         if (await Db.Invoices.AnyAsync(i => i.ContractId == id)) throw new BusinessRuleException("The contract has invoices.");
+        if (c.DepositBeforeSystem) throw new BusinessRuleException("The contract holds a deposit received before the system. Undo the deposit first. على العقد وديعة مستلمة قبل النظام — تراجع عنها أولاً.");
         ContractGuard.EnsureNotSigned(c);
         Db.SupplyContracts.Remove(c);
         await Db.SaveChangesAsync();
@@ -453,7 +497,7 @@ public class SupplyContractsController : ApiControllerBase
                 r.C.StartDate, r.C.EndDate, status = Code(r.C.StatusId), statusLabel = Label(r.C.StatusId), r.C.IsActive,
                 monthlyFee = cf.Where(f => Code(f.CycleId) == "monthly").Sum(f => f.Amount), currency = aed,
                 gasUnitPrice = Fee("gas_price"), connectionFee = Fee("connection"), disconnectionFee = Fee("disconnection"),
-                r.C.DepositAmount, r.C.DepositPaid, r.C.DepositDate,
+                r.C.DepositAmount, r.C.DepositPaid, r.C.DepositDate, r.C.DepositBeforeSystem, r.C.DepositMethod, r.C.DepositReference,
                 lastReading = lr?.ReadingValue, lastReadDate = lr?.ReadingDate, balanceM3 = cr.Where(x => x.InvoiceId == null).Sum(x => x.Consumption ?? 0),
                 openingReading = opening?.ReadingValue, openingReadDate = opening?.ReadingDate, closingReading = closing?.ReadingValue, closingReadDate = closing?.ReadingDate,
                 consumption = cr.Sum(x => x.Consumption ?? 0),

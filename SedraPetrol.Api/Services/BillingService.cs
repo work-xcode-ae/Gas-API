@@ -276,6 +276,12 @@ public class BillingService
                 MeterReadingId = l.MeterReadingId,
             });
         }
+        if (d.ContractId != null)
+        {
+            var depositItem = await _lookups.IdOrNullAsync(LookupTypes.FeeType, "deposit");
+            if (items.Any(i => i.ItemTypeId == depositItem) && await _db.SupplyContracts.AnyAsync(c => c.Id == d.ContractId && c.DepositBeforeSystem))
+                throw new BusinessRuleException("The deposit of this contract was received before the system, so it cannot be charged again. وديعة هذا العقد مستلمة قبل النظام ولا يمكن فوترتها مرة أخرى.", "deposit_already_received");
+        }
         inv.Subtotal = items.Sum(i => i.Amount ?? 0);
         inv.VatAmount = R2(items.Sum(i => (i.Amount ?? 0) * (i.VatRate ?? 0) / 100m));
         inv.TotalAmount = inv.Subtotal + inv.VatAmount;
@@ -350,7 +356,7 @@ public class BillingService
         foreach (var inv in withContract.Where(i => depositInvoices.Contains(i.Id)))
         {
             var c = await _db.SupplyContracts.FirstOrDefaultAsync(x => x.Id == inv.ContractId);
-            if (c == null) continue;
+            if (c == null || c.DepositBeforeSystem) continue;
             var settled = inv.StatusId == null || !cancelled.Contains(inv.StatusId.Value);
             var isPaid = settled && (inv.TotalAmount ?? 0) > 0 && paid.GetValueOrDefault(inv.Id) >= (inv.TotalAmount ?? 0);
             if (c.DepositPaid == isPaid) continue;

@@ -32,31 +32,7 @@ public class OpeningBalancesController : ApiControllerBase
     private async Task<long> CompanyIdAsync() => Me.CompanyId ?? await Db.Companies.Select(c => c.Id).FirstAsync();
 
     /// <summary>The opening-balance equity account (setting, else account 3301, created under the equity group when missing).</summary>
-    private async Task<long> OpeningEquityAccountAsync()
-    {
-        var companyId = await CompanyIdAsync();
-        var setting = await Db.AccountingSettings.FirstOrDefaultAsync(s => s.CompanyId == companyId);
-        if (setting?.OpeningEquityAccountId is long id) return id;
-        var acc = await Db.Accounts.FirstOrDefaultAsync(a => a.CompanyId == companyId && a.AccountCode == "3301");
-        if (acc == null)
-        {
-            var equityType = await Lookups.IdOrNullAsync(LookupTypes.AccountType, "equity");
-            var parent = await Db.Accounts.FirstOrDefaultAsync(a => a.CompanyId == companyId && a.AccountCode == "3")
-                         ?? await Db.Accounts.FirstOrDefaultAsync(a => a.CompanyId == companyId && a.IsGroup && a.AccountTypeId == equityType);
-            acc = new Account
-            {
-                CompanyId = companyId, AccountCode = "3301", NameEn = "Opening balance equity", NameAr = "حقوق ملكية - أرصدة افتتاحية",
-                AccountTypeId = equityType, ParentAccountId = parent?.Id, Level = (short)((parent?.Level ?? 1) + 1), IsGroup = false, IsPostable = true, IsActive = true,
-                CurrencyId = await Db.Currencies.Where(c => c.Code == "AED").Select(c => (long?)c.Id).FirstOrDefaultAsync(),
-            };
-            Db.Accounts.Add(acc);
-            await Db.SaveChangesAsync();
-        }
-        if (setting == null) { setting = new AccountingSetting { CompanyId = companyId }; Db.AccountingSettings.Add(setting); }
-        setting.OpeningEquityAccountId = acc.Id;
-        await Db.SaveChangesAsync();
-        return acc.Id;
-    }
+    private async Task<long> OpeningEquityAccountAsync() => await OpeningEquity.AccountAsync(Db, Lookups, await CompanyIdAsync());
 
     /// <summary>Makes sure a lookup value exists (INVOICE_TYPE / FEE_TYPE «opening_balance»).</summary>
     private async Task EnsureLookupAsync(string typeCode, string code, string en, string ar)
@@ -124,6 +100,15 @@ public class OpeningBalancesController : ApiControllerBase
         var control = await ControlAccountsAsync();
         if (lines.Any(l => control.Contains(l.AccountId)))
             throw new BusinessRuleException("Receivable / payable control accounts come from the customer and supplier opening balances — remove them from this list.");
+        // deposits taken over contract by contract are already in the ledger: entering them again here would count them twice
+        var depositAccounts = await Db.AccountMappings.Where(m => m.SourceType == MappingSources.Deposit && m.CreditAccountId != null).Select(m => m.CreditAccountId!.Value).ToListAsync();
+        if (lines.Any(l => depositAccounts.Contains(l.AccountId)))
+        {
+            var perContract = await Db.JournalLines.Where(l => depositAccounts.Contains(l.AccountId) && l.JournalEntry!.SourceType == ContractService.OpeningDepositSource && l.JournalEntry.BranchId == branchId)
+                .SumAsync(l => (decimal?)((l.Credit ?? 0) - (l.Debit ?? 0))) ?? 0;
+            if (perContract > 0)
+                throw new BusinessRuleException($"Deposits of {perContract:0.##} were already taken over from the tenant contracts. Remove the customer deposits account from this list. تم إدخال ودائع بقيمة {perContract:0.##} من عقود المستأجرين — احذف حساب تأمينات العملاء من القائمة.");
+        }
         var reversed = await Lookups.IdOrNullAsync(LookupTypes.JournalStatus, "reversed");
         if (await Db.JournalEntries.AnyAsync(j => j.SourceType == "opening" && j.BranchId == branchId && j.StatusId != reversed))
             throw new BusinessRuleException("An opening journal already exists for this branch. Reverse it first to enter it again.");

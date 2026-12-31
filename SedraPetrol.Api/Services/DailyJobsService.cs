@@ -51,14 +51,15 @@ public class DailyJobsService : BackgroundService
             await db.Invoices.Where(i => i.DueDate < today && (i.StatusId == pending || i.StatusId == partial))
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.StatusId, overdue).SetProperty(i => i.UpdatedAt, DateTimeOffset.UtcNow), ct);
 
-        // 2. Supply contracts: auto-renew or expire
+        // 2. Supply contracts: auto-renew or expire. A contract without an end date never expires: it stays active until it is terminated.
         var active = await lookups.IdOrNullAsync(LookupTypes.ContractStatus, "active");
         var expired = await lookups.IdOrNullAsync(LookupTypes.ContractStatus, "expired");
         var ending = await db.SupplyContracts.Where(c => c.StatusId == active && c.EndDate != null && c.EndDate < today).ToListAsync(ct);
         foreach (var c in ending)
         {
-            if (c.AutoRenew && (c.RenewalPeriodMonths ?? 0) > 0)
-                while (c.EndDate < today) c.EndDate = c.EndDate!.Value.AddMonths(c.RenewalPeriodMonths!.Value);
+            // «renews automatically» without a period renews yearly (12 months is also what the contract screen shows)
+            if (c.AutoRenew)
+                while (c.EndDate < today) c.EndDate = c.EndDate!.Value.AddMonths(c.RenewalPeriodMonths is > 0 ? c.RenewalPeriodMonths.Value : ContractService.DefaultRenewalMonths);
             else { c.StatusId = expired; c.IsActive = false; }
         }
 

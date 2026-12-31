@@ -37,6 +37,7 @@ public class ContractService
         public long? TenantId { get; init; }
         public long? UnitId { get; init; }
         public DateOnly? StartDate { get; init; }
+        /// <summary>Empty (and no DurationMonths) = unspecified: the contract stays active until it is ended explicitly.</summary>
         public DateOnly? EndDate { get; init; }
         /// <summary>Alternative to EndDate: contract length in months.</summary>
         public int? DurationMonths { get; init; }
@@ -52,6 +53,11 @@ public class ContractService
         public string? DepositMethod { get; init; }
         public string? DepositReference { get; init; }
         public DateOnly? DepositDate { get; init; }
+        /// <summary>
+        /// A contract that was already running before this system: it keeps its original dates, no initial invoice is issued, and a paid
+        /// deposit is taken over as an opening balance (original date / method / reference kept, no receipt, no old fiscal period needed).
+        /// </summary>
+        public bool ExistingContract { get; init; }
         public string? Terms { get; init; }
         /// <summary>draft | active | pending (default active)</summary>
         public string? Status { get; init; }
@@ -75,10 +81,11 @@ public class ContractService
     private readonly ActivityLogger _activity;
     private readonly BillingService _billing;
     private readonly MeterOps _meters;
+    private readonly PostingService _posting;
 
-    public ContractService(AppDbContext db, LookupService lookups, NumberingService numbers, ActivityLogger activity, BillingService billing, MeterOps meters)
+    public ContractService(AppDbContext db, LookupService lookups, NumberingService numbers, ActivityLogger activity, BillingService billing, MeterOps meters, PostingService posting)
     {
-        _db = db; _lookups = lookups; _numbers = numbers; _activity = activity; _billing = billing; _meters = meters;
+        _posting = posting; _db = db; _lookups = lookups; _numbers = numbers; _activity = activity; _billing = billing; _meters = meters;
     }
 
     public async Task<SupplyContract> CreateAsync(ContractInput i)
@@ -92,11 +99,19 @@ public class ContractService
         var statusCode = (i.Status ?? "active").ToLowerInvariant();
         if (statusCode is not ("draft" or "active" or "pending")) throw new AppException("A new contract can only be draft, pending or active.");
         var active = statusCode == "active";
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        // auto-renewal needs an end date to renew from
+        var autoRenew = i.AutoRenew && end != null;
+        var renewalMonths = autoRenew && i.RenewalPeriodMonths is null or <= 0 ? (short)(i.DurationMonths is > 0 and <= 120 ? i.DurationMonths.Value : DefaultRenewalMonths) : i.RenewalPeriodMonths;
+        if (active && end < today && !autoRenew)
+            throw new BusinessRuleException($"The end date {end:yyyy-MM-dd} has already passed, so the contract would show as ended. If the tenant is still there, choose «Unspecified» as the end date. " +
+                                            $"تاريخ الانتهاء {end:yyyy-MM-dd} مضى وسيظهر العقد منتهياً. إذا كان المستأجر ما زال في الوحدة فاختر «غير محدد» لتاريخ الانتهاء.", "end_date_passed");
+        if (i.ExistingContract && start > today) throw new AppException("An existing contract cannot start in the future. العقد القائم لا يمكن أن يبدأ في المستقبل.");
+        await EnsurePeriodsOpenAsync(i, unit.Building!.BranchId, start, today);
         Meter? meter = null;
         if (active)
         {
             await EnsureUnitFree(unit.Id, null);
-            if (end == null) throw new AppException("The contract duration is required (end date or number of months).");
             meter = await RequireMeterAsync(unit);
             if (i.OpeningReading == null) throw new AppException($"The opening reading of meter {meter.MeterNo} is required.");
             var gasType = await _lookups.IdOrNullAsync(LookupTypes.FeeType, "gas_price");
@@ -109,8 +124,9 @@ public class ContractService
             BranchId = unit.Building!.BranchId,
             ContractNo = await _numbers.NextAsync(NumberPrefixes.SupplyContract, date: start),
             TenantId = tenant.Id, UnitId = unit.Id, BuildingId = unit.BuildingId, StartDate = start, EndDate = end,
-            AutoRenew = i.AutoRenew, RenewalPeriodMonths = i.RenewalPeriodMonths,
-            DepositAmount = i.DepositAmount, DepositPaid = i.DepositPaid, DepositDate = i.DepositDate, Terms = i.Terms,
+            AutoRenew = autoRenew, RenewalPeriodMonths = renewalMonths,
+            DepositAmount = i.DepositAmount, DepositPaid = i.DepositPaid && !i.ExistingContract, DepositDate = i.DepositDate, Terms = i.Terms,
+            DepositMethod = i.DepositPaid ? Clean(i.DepositMethod) ?? "cash" : null, DepositReference = i.DepositPaid ? Clean(i.DepositReference) : null,
             StatusId = await _lookups.IdAsync(LookupTypes.ContractStatus, statusCode), IsActive = active,
             ServiceTypeId = string.IsNullOrWhiteSpace(i.ServiceType) ? null : await _lookups.IdAsync(LookupTypes.ContractServiceType, i.ServiceType.Trim()),
             UsageTypeId = string.IsNullOrWhiteSpace(i.UsageType) ? null : await _lookups.IdAsync(LookupTypes.ContractUsageType, i.UsageType.Trim()),
@@ -118,15 +134,21 @@ public class ContractService
         };
         _db.SupplyContracts.Add(c);
         await _db.SaveChangesAsync();
-        if (active) await RecordOpeningAsync(c, meter!, i.OpeningReading!.Value, i.OpeningReadingDate);
+        if (active) await RecordOpeningAsync(c, meter!, i.OpeningReading!.Value,
+            // an existing contract is counted in this system from today's reading, not from its original start
+            i.OpeningReadingDate ?? (i.ExistingContract ? DateTimeOffset.Now : null));
 
         await AddFeesAsync(c, i.Fees ?? new());
         await SetTermsAsync(c.Id, i.TermItems);
         if (active) await SetUnitStatus(unit, "occupied");
         await _db.SaveChangesAsync();
 
-        if (i.IssueInitialInvoice) await InitialInvoiceAsync(c, unit.BuildingId);
-        if (c.DepositPaid && (c.DepositAmount ?? 0) > 0) await DepositReceivedAsync(c, unit.BuildingId, i.DepositMethod, i.DepositReference);
+        if (i.ExistingContract)
+        {
+            if (i.DepositPaid && (i.DepositAmount ?? 0) > 0) await TakeOverDepositAsync(c, i.DepositDate, i.DepositMethod, i.DepositReference);
+        }
+        else if (i.IssueInitialInvoice) await InitialInvoiceAsync(c, unit.BuildingId);
+        if (!i.ExistingContract && c.DepositPaid && (c.DepositAmount ?? 0) > 0) await DepositReceivedAsync(c, unit.BuildingId, i.DepositMethod, i.DepositReference);
         _activity.Log("supply_contract", c.Id, "create", $"Contract {c.ContractNo} created for unit {unit.UnitNo}", unit.BuildingId, c.BranchId);
         await _db.SaveChangesAsync();
         return c;
@@ -184,7 +206,8 @@ public class ContractService
         var code = await _lookups.CodeAsync(c.StatusId);
         if (code is not ("draft" or "pending")) throw new BusinessRuleException($"Only draft or pending contracts can be activated (status: {code}).");
         await EnsureUnitFree(c.UnitId!.Value, c.Id);
-        if (c.EndDate == null) throw new AppException("Set the contract end date before activating it.");
+        if (c.EndDate < DateOnly.FromDateTime(DateTime.Today) && !c.AutoRenew)
+            throw new BusinessRuleException($"The end date {c.EndDate:yyyy-MM-dd} has already passed. Change it, or leave it unspecified, before activating. تاريخ الانتهاء مضى — عدّله أو اجعله غير محدد قبل التفعيل.", "end_date_passed");
         var unit = await _db.Units.FirstAsync(u => u.Id == c.UnitId);
         var meter = await RequireMeterAsync(unit);
         var gasType = await _lookups.IdOrNullAsync(LookupTypes.FeeType, "gas_price");
@@ -241,14 +264,142 @@ public class ContractService
         return invoiceId;
     }
 
-    public async Task RenewAsync(SupplyContract c, DateOnly? newEnd, int? months)
+    /// <summary>
+    /// Extends a contract to a new end date, or makes it open-ended (no end date: active until it is ended explicitly).
+    /// A contract that only ran out («expired», never terminated) becomes active again, so it can be invoiced and paid as before.
+    /// </summary>
+    public async Task RenewAsync(SupplyContract c, DateOnly? newEnd, int? months, bool openEnded = false)
     {
-        if (!c.IsActive) throw new BusinessRuleException("Only active contracts can be renewed.");
-        var baseDate = c.EndDate ?? DateOnly.FromDateTime(DateTime.Today);
-        var end = newEnd ?? baseDate.AddMonths(months ?? c.RenewalPeriodMonths ?? 12);
-        if (end <= baseDate) throw new AppException("The new end date must be after the current end date.");
-        c.EndDate = end;
-        _activity.Log("supply_contract", c.Id, "update", $"Contract {c.ContractNo} renewed until {end:yyyy-MM-dd}", null, c.BranchId);
+        var expired = !c.IsActive && await _lookups.CodeAsync(c.StatusId) == "expired";
+        if (!c.IsActive && !expired) throw new BusinessRuleException("Only active or expired contracts can be renewed. يمكن تجديد العقود النشطة أو المنتهية فقط.");
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var oldEnd = c.EndDate;
+        if (openEnded)
+        {
+            if (c.IsActive && c.EndDate == null) throw new AppException("The contract already has no end date. العقد بلا تاريخ انتهاء بالفعل.");
+            c.EndDate = null;
+            c.AutoRenew = false;
+        }
+        else
+        {
+            var baseDate = c.EndDate ?? today;
+            var end = newEnd ?? baseDate.AddMonths(months ?? c.RenewalPeriodMonths ?? DefaultRenewalMonths);
+            if (end <= baseDate) throw new AppException("The new end date must be after the current end date. يجب أن يكون تاريخ الانتهاء الجديد بعد الحالي.");
+            if (end < today) throw new AppException($"The new end date {end:yyyy-MM-dd} has already passed. Choose a later date or «Unspecified». تاريخ الانتهاء الجديد {end:yyyy-MM-dd} مضى — اختر تاريخاً لاحقاً أو «غير محدد».");
+            c.EndDate = end;
+        }
+        var until = c.EndDate == null ? "no end date" : $"until {c.EndDate:yyyy-MM-dd}";
+        if (expired) await ReactivateAsync(c, oldEnd);
+        _activity.Log("supply_contract", c.Id, expired ? "status_change" : "update", $"Contract {c.ContractNo} {(expired ? "active again" : "renewed")} ({until})", c.BuildingId, c.BranchId);
+        await _db.SaveChangesAsync();
+    }
+
+    private async Task ReactivateAsync(SupplyContract c, DateOnly? oldEnd)
+    {
+        await EnsureUnitFree(c.UnitId!.Value, c.Id);
+        var draft = await _lookups.IdOrNullAsync(LookupTypes.ContractStatus, "draft");
+        var later = await _db.SupplyContracts.Where(x => x.UnitId == c.UnitId && x.Id != c.Id && x.StatusId != draft && x.StartDate > c.StartDate).Select(x => x.ContractNo).FirstOrDefaultAsync();
+        if (later != null) throw new BusinessRuleException($"The unit had a later contract ({later}), so this one cannot be made active again. للوحدة عقد أحدث ({later}) ولا يمكن إعادة تفعيل هذا العقد.");
+        var unit = await _db.Units.FirstAsync(u => u.Id == c.UnitId);
+        if (!unit.IsActive) throw new BusinessRuleException($"Unit {unit.UnitNo} is deactivated. Activate it first. الوحدة {unit.UnitNo} موقوفة — فعّلها أولاً.");
+        c.StatusId = await _lookups.IdAsync(LookupTypes.ContractStatus, "active");
+        c.IsActive = true;
+        await SetUnitStatus(unit, "occupied");
+        // readings taken in the unit after the contract ran out belong to no contract: they are this tenant's consumption
+        var since = new DateTimeOffset((oldEnd ?? c.StartDate).ToDateTime(TimeOnly.MinValue));
+        await _db.MeterReadings.Where(r => r.UnitId == c.UnitId && r.ContractId == null && r.InvoiceId == null && r.ReadingDate >= since)
+            .ForEachAsync(r => r.ContractId = c.Id);
+    }
+
+    public const short DefaultRenewalMonths = 12;
+
+    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // ------------------------------------------------------------------ fiscal periods and contracts that started before the system
+
+    /// <summary>Is there an open fiscal period on this date, and from which date are periods open?</summary>
+    public async Task<(bool Open, DateOnly? FirstOpen)> PeriodOnAsync(long branchId, DateOnly date)
+    {
+        var companyId = await _db.Branches.Where(b => b.Id == branchId).Select(b => b.CompanyId).FirstAsync();
+        var periods = _db.FiscalPeriods.AsNoTracking().Where(p => p.CompanyId == companyId && !p.IsClosed);
+        return (await periods.AnyAsync(p => p.StartDate <= date && p.EndDate >= date), await periods.MinAsync(p => (DateOnly?)p.StartDate));
+    }
+
+    /// <summary>The first invoice and the deposit receipt are posted on their own dates: say so before anything is saved.</summary>
+    private async Task EnsurePeriodsOpenAsync(ContractInput i, long branchId, DateOnly start, DateOnly today)
+    {
+        if (i.ExistingContract) return;
+        async Task Check(DateOnly date, string en, string ar)
+        {
+            var (open, first) = await PeriodOnAsync(branchId, date);
+            if (open) return;
+            throw new BusinessRuleException($"{en} would be dated {date:yyyy-MM-dd}, but no fiscal period is open on that date{(first == null ? "" : $" (open from {first:yyyy-MM-dd})")}. " +
+                $"If the contract was running before this system, turn on «Existing contract». " +
+                $"{ar} بتاريخ {date:yyyy-MM-dd} ولا توجد فترة مالية مفتوحة لهذا التاريخ. إذا كان العقد قائماً قبل استخدام النظام فعّل خيار «عقد قائم قبل النظام».", "period_not_open");
+        }
+        var earliest = start < today ? start : today;
+        var deposit = i.DepositAmount ?? 0;
+        if (i.IssueInitialInvoice && ((deposit > 0 && !i.DepositPaid) || (i.Fees ?? new()).Any(f => f.Amount > 0 && (f.Cycle == "one_time" || f.Type is "connection" or "disconnection" or "inspection"))))
+            await Check(earliest, "The initial invoice", "ستكون الفاتورة الأولية");
+        if (i.DepositPaid && deposit > 0)
+            await Check(i.DepositDate is { } d && d < today ? d : i.DepositDate == null ? earliest : today, "The deposit receipt", "سيكون سند قبض الوديعة");
+    }
+
+    public const string OpeningDepositSource = "opening_deposit";
+
+    /// <summary>
+    /// Takes over a deposit received before the system: Cr customer deposits (tagged with the contract, so it can be settled at move-out)
+    /// against the deposits already entered in the branch's opening journal while any are left, then opening-balance equity.
+    /// Posted today; no invoice, receipt or cash movement. Only once per contract.
+    /// </summary>
+    public async Task TakeOverDepositAsync(SupplyContract c, DateOnly? receivedOn, string? method, string? reference)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var amount = BillingService.R2(c.DepositAmount ?? 0);
+        if (amount <= 0) throw new AppException("The contract has no deposit amount. لا يوجد مبلغ وديعة على العقد.");
+        if (c.DepositPaid || c.DepositBeforeSystem) throw new BusinessRuleException($"The deposit of contract {c.ContractNo} is already recorded as paid. وديعة العقد {c.ContractNo} مسجلة كمسددة بالفعل.");
+        if (receivedOn > today) throw new AppException("The deposit date cannot be in the future. تاريخ الوديعة لا يمكن أن يكون في المستقبل.");
+        var depositType = await _lookups.IdOrNullAsync(LookupTypes.FeeType, "deposit");
+        var cancelled = await _lookups.IdOrNullAsync(LookupTypes.InvoiceStatus, "cancelled");
+        var billed = await _db.InvoiceItems.Where(x => x.Invoice!.ContractId == c.Id && x.ItemTypeId == depositType && x.Invoice.StatusId != cancelled).Select(x => x.Invoice!.InvoiceNo).FirstOrDefaultAsync();
+        if (billed != null) throw new BusinessRuleException($"The deposit is already on invoice {billed}. Cancel that invoice first, or record its payment. الوديعة مدرجة في الفاتورة {billed} — ألغها أولاً أو سجّل سدادها.");
+        var code = Clean(method) ?? "cash";
+        await _lookups.IdAsync(LookupTypes.PaymentMethod, code);   // refuses an unknown method
+
+        var companyId = await _db.Branches.Where(b => b.Id == c.BranchId).Select(b => b.CompanyId).FirstAsync();
+        var account = await _db.AccountMappings.Where(m => m.CompanyId == companyId && m.SourceType == MappingSources.Deposit && m.IsActive).Select(m => m.CreditAccountId).FirstOrDefaultAsync()
+                      ?? throw new BusinessRuleException("Map the customer deposits account (Accounting > mappings).");
+        // deposits entered as one total in the opening journal of the branch, less what other contracts already took from it
+        var lines = _db.JournalLines.Where(l => l.AccountId == account && l.JournalEntry!.BranchId == c.BranchId && l.JournalEntry.Status!.Code != "draft");
+        var opening = await lines.Where(l => l.JournalEntry!.SourceType == "opening").SumAsync(l => (decimal?)((l.Credit ?? 0) - (l.Debit ?? 0))) ?? 0;
+        var taken = await lines.Where(l => l.JournalEntry!.SourceType == OpeningDepositSource && l.ContractId == null).SumAsync(l => (decimal?)((l.Debit ?? 0) - (l.Credit ?? 0))) ?? 0;
+        var fromOpening = Math.Min(amount, Math.Max(0, opening - taken));
+
+        c.DepositPaid = true; c.DepositBeforeSystem = true;
+        c.DepositDate = receivedOn ?? c.StartDate; c.DepositMethod = code; c.DepositReference = Clean(reference);
+        var text = $"Deposit received before the system – {c.ContractNo} ({c.DepositDate:yyyy-MM-dd}, {code}{(c.DepositReference == null ? "" : ", " + c.DepositReference)})";
+        var post = new List<PostingService.Line>();
+        if (fromOpening > 0) post.Add(new(account, fromOpening, 0, text));
+        if (amount > fromOpening) post.Add(new(await OpeningEquity.AccountAsync(_db, _lookups, companyId), amount - fromOpening, 0, text));
+        post.Add(new(account, 0, amount, text, c.BuildingId, c.UnitId, c.TenantId, null, c.Id));
+        await _posting.CreateEntryAsync(c.BranchId, today, text, OpeningDepositSource, c.Id, post, true);
+        _activity.Log("supply_contract", c.Id, "deposit", text, c.BuildingId, c.BranchId);
+        await _db.SaveChangesAsync();
+    }
+
+    /// <summary>Undo a deposit taken over by mistake: its opening entry is reversed and the deposit is unpaid again. Not after a settlement.</summary>
+    public async Task UndoDepositTakeOverAsync(SupplyContract c)
+    {
+        if (!c.DepositBeforeSystem) throw new BusinessRuleException("The deposit of this contract was not recorded as received before the system.");
+        if (await _db.JournalLines.AnyAsync(l => l.ContractId == c.Id && (l.JournalEntry!.SourceType == "deposit_offset" || l.JournalEntry.SourceType == "deposit_refund")))
+            throw new BusinessRuleException("The deposit has already been settled, so it cannot be undone. تمت تسوية الوديعة ولا يمكن التراجع عنها.");
+        var posted = await _lookups.IdAsync(LookupTypes.JournalStatus, "posted");
+        // the reversal of an earlier undo has the same source; only the entry that credits the deposit is reversed
+        var je = await _db.JournalLines.Where(l => l.ContractId == c.Id && (l.Credit ?? 0) > 0 && l.JournalEntry!.SourceType == OpeningDepositSource && l.JournalEntry.StatusId == posted)
+            .OrderByDescending(l => l.JournalEntryId).Select(l => (long?)l.JournalEntryId).FirstOrDefaultAsync();
+        if (je != null) await _posting.ReverseAsync(je.Value, DateOnly.FromDateTime(DateTime.Today), $"deposit of {c.ContractNo} was not received before the system");
+        c.DepositPaid = false; c.DepositBeforeSystem = false; c.DepositDate = null; c.DepositMethod = null; c.DepositReference = null;
+        _activity.Log("supply_contract", c.Id, "deposit", $"Deposit of {c.ContractNo} set back to unpaid", c.BuildingId, c.BranchId);
         await _db.SaveChangesAsync();
     }
 
