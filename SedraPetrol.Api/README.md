@@ -193,3 +193,34 @@ If the schema changes, update the SQL script first, then update the matching ent
 The portal also has **Employees**, **Vehicles (fleet: fines, documents, driver history)** and **Assets** pages
 (not in the router yet). Those tables are not in schema v2.2, so there are no endpoints for them — add the
 tables to the DBML/SQL first, then controllers can follow the same pattern.
+
+---
+
+## 8. Customer mobile app API — version 1 (`/api/mobile/v1`)
+
+**Separate from the portal API on purpose:**
+- Own controllers: `Controllers/Mobile/V1` (base class `MobileControllerBase`, which does not derive from the portal's `ApiControllerBase`).
+- Own logins: tables `customer_account` + `customer_session`. Staff users (`app_user`) can never use the app, and customers can never use the portal.
+- Own token: scheme `Mobile`, issuer `SedraPetrol.Mobile`, audience `SedraPetrol.Mobile.v1`, **own signing key `Mobile:JwtKey`**. The API refuses to start if it is missing or equal to `Jwt:Key`.
+  Every portal endpoint refuses mobile tokens and every mobile endpoint refuses portal tokens.
+- Own Swagger document: *Customer mobile app API v1* (`/swagger/mobile-v1/swagger.json`).
+- The next incompatible version goes in `Controllers/Mobile/V2` under `/api/mobile/v2`; v1 stays for older app installs.
+
+| Call | What it does |
+|---|---|
+| `POST /mobile/v1/auth/send-code` `{email}` | sends a 6-digit code (first or forgotten password). Always `202` |
+| `POST /mobile/v1/auth/reset-password` `{email, code, newPassword}` | sets the password, signs out other devices, returns tokens |
+| `POST /mobile/v1/auth/login` `{email, password}` | `{token, expiresAt, refreshToken, refreshExpiresAt}` |
+| `POST /mobile/v1/auth/refresh`, `/logout` `{refreshToken}` | new tokens / sign out |
+| `GET /mobile/v1/profile` | own information, amount due, customer care phone |
+| `GET /mobile/v1/contracts`, `/meters` | own gas contracts / meter readings |
+| `GET /mobile/v1/invoices?status=unpaid\|paid`, `/invoices/{id}` | own invoices |
+| `GET /mobile/v1/invoices/{id}/print`, `/contracts/{id}/print` | data of the printed invoice / contract (PDF in the app) |
+
+**Who can sign in:** a customer (tenant) whose **app access** staff switched on. Staff endpoints (portal token, permission `tenants`):
+`GET/PUT /tenants/{id}/mobile-access`, `POST /tenants/{id}/mobile-access/send-code`, `POST /tenants/{id}/mobile-access/sign-out`.
+The login is the customer's email (must be unique among active customers).
+
+**Settings:** `Mobile:JwtKey` (production: environment variable `Mobile__JwtKey`), `Mobile:FixedOtp` — **test mode**: when set (now `123456`)
+every code is that value and no email is sent; **clear it before go-live**. Email for real codes: `Email:Host`, `Email:Port` (587), `Email:User`,
+`Email:From`, password in `Email__Password`.

@@ -51,6 +51,11 @@ builder.Services.AddScoped<FileStorageService>();
 builder.Services.AddScoped<DataSeeder>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<RefreshTokenService>();
+// ---- customer mobile app (/api/mobile/v1): own logins, own token key, own controllers (Controllers/Mobile) ----
+builder.Services.Configure<MobileOptions>(cfg.GetSection("Mobile"));
+builder.Services.AddScoped<MobileAuthService>();
+builder.Services.Configure<EmailOptions>(cfg.GetSection("Email"));
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<RefillAlertService>();
 builder.Services.AddHostedService<DailyJobsService>();
 builder.Services.AddHostedService<RefillAlertJob>();   // UAT R2-04.1: refill alerts gated on NOC + Istifa, every 15 min
@@ -62,6 +67,8 @@ builder.Services.Configure<StorageOptions>(cfg.GetSection("Storage"));
 var jwt = cfg.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwt.Key) || jwt.Key.Length < 32)
     throw new InvalidOperationException("Jwt:Key must be at least 32 characters (appsettings.json or environment variable Jwt__Key).");
+var mobile = cfg.GetSection("Mobile").Get<MobileOptions>() ?? new MobileOptions();
+MobileScheme.Validate(mobile, jwt);   // the mobile app must have its own signing key
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;
@@ -84,7 +91,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             if (await SessionCheck.IsRevokedAsync(ctx.HttpContext.RequestServices, family)) ctx.Fail("Session revoked.");
         },
     };
-});
+}).AddJwtBearer(MobileScheme.Name, o => MobileScheme.Configure(o, mobile));   // customer mobile app only (own key, issuer, audience)
 builder.Services.AddAuthorization();
 
 // ---------- MVC ----------
@@ -104,6 +111,13 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo { Title = "Sedra Petrol API", Version = "v1", Description = "Buildings, gas supply, meters, tanks/refill, AMC, billing and accounting." });
+    // the customer mobile app has its own document (its endpoints are not in "v1")
+    c.SwaggerDoc(SedraPetrol.Api.Controllers.Mobile.V1.MobileApi.V1, new OpenApiInfo { Title = "Sedra Petrol — Customer mobile app API", Version = "mobile v1",
+        Description = "Customer mobile app only. Sign in with POST /api/mobile/v1/auth/login; portal tokens are refused here and mobile tokens are refused by the portal API." });
+    // each document lists only its own endpoints: mobile ones (group "mobile-v1") in the mobile document, all others in "v1"
+    c.DocInclusionPredicate((doc, api) => doc == SedraPetrol.Api.Controllers.Mobile.V1.MobileApi.V1
+        ? api.GroupName == SedraPetrol.Api.Controllers.Mobile.V1.MobileApi.V1
+        : api.GroupName == null || api.GroupName == doc);
     c.CustomSchemaIds(t => t.FullName!.Replace("SedraPetrol.Api.", "").Replace("+", "."));
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
@@ -142,7 +156,12 @@ app.UseMiddleware<ExceptionMiddleware>();
 if (app.Environment.IsDevelopment() || cfg.GetValue<bool>("Swagger:Enabled"))
 {
     app.UseSwagger();
-    app.UseSwaggerUI(c => { c.DocumentTitle = "Sedra Petrol API"; c.DisplayRequestDuration(); });
+    app.UseSwaggerUI(c =>
+    {
+        c.DocumentTitle = "Sedra Petrol API"; c.DisplayRequestDuration();
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Portal API v1");
+        c.SwaggerEndpoint($"/swagger/{SedraPetrol.Api.Controllers.Mobile.V1.MobileApi.V1}/swagger.json", "Customer mobile app API v1");
+    });
 }
 app.UseCors("portal");
 app.UseAuthentication();
@@ -151,6 +170,9 @@ app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName, time = DateTimeOffset.UtcNow })).AllowAnonymous();
 
 // demo buildings / tenants / invoices for presentations (Seed:DemoData = true); runs once, in the background, after the API is up
+if (!string.IsNullOrWhiteSpace(mobile.FixedOtp))
+    app.Logger.LogWarning("Mobile app TEST MODE: Mobile:FixedOtp is set, so every sign-in code is the fixed code and no email is sent. Clear it before go-live.");
+
 if (cfg.GetValue<bool>("Seed:DemoData"))
     app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(() => DemoDataSeeder.RunAsync(app)));
 
