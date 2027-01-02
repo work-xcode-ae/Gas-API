@@ -273,8 +273,10 @@ public class PrintController : ApiControllerBase
             .Where(p => p.PartyId == a.OwnerPartyId).Select(p => new { p.ContactTypeId, p.Value }).ToListAsync(ct);
         var included = await LkId(LookupTypes.ScopeItemType, "included");
         var scope = await Db.AmcScopeItems.AsNoTracking().Where(s => s.ContractId == id).OrderBy(s => s.Id).Select(s => new { s.ItemTypeId, s.Description }).ToListAsync(ct);
-        var schedule = await Db.AmcPaymentSchedules.AsNoTracking().Where(s => s.ContractId == id).OrderBy(s => s.DueDate)
-            .Select(s => new { s.Label, s.DueDate, s.Amount }).ToListAsync(ct);
+        // a cancelled instalment is left out, except on a terminated contract: that prints as it was agreed
+        var lineCancelled = Code(a.StatusId) == "terminated" ? -1 : await Lookups.IdOrNullAsync(LookupTypes.AmcPaymentStatus, "cancelled") ?? -1;
+        var schedule = await Db.AmcPaymentSchedules.AsNoTracking().Where(s => s.ContractId == id && (s.StatusId == null || s.StatusId != lineCancelled)).OrderBy(s => s.DueDate)
+            .Select(s => new { s.Label, s.DueDate, s.Amount, s.PeriodStart }).ToListAsync(ct);
 
         return Ok(new
         {

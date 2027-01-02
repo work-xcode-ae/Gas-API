@@ -96,7 +96,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 | MeterServiceModal | `GET/POST /meter-services`, `POST /meter-services/{id}/complete`, `…/cancel` |
 | Tanks tab | `GET /tanks?buildingId=`, `POST/PUT/DELETE /tanks`, `GET/POST /tanks/{id}/levels` |
 | **RefillRequestDrawer** | see §4 |
-| **MaintenanceContracts** / AddAmcContractModal | `GET /amc-contracts`, `GET /amc-contracts/{id}`, `POST`, `PUT /{id}`, `PATCH /{id}/status`, `POST /{id}/payment-schedule/{sid}/bill` |
+| **MaintenanceContracts** / AddAmcContractModal | `GET /amc-contracts`, `GET /amc-contracts/{id}`, `POST`, `PUT /{id}`, `PATCH /{id}/status`, `POST /{id}/payment-schedule/{sid}/bill`, `POST /{id}/schedule/{lineId}/invoice` · `/date` · `/cancel`, `POST /{id}/invoice-due` |
 | **Maintenance** (visits) | `GET /maintenance-visits`, `GET /{id}`, `POST`, `PUT /{id}`, `POST /{id}/start`, `POST /{id}/complete`, `…/cancel`, `PUT /{id}/checklist/{itemId}`, `POST /{id}/findings`, `GET /checklist-templates` |
 | **ServiceRequests** | `GET /service-requests`, `POST`, `PUT /{id}`, `POST /{id}/assign`, `POST /{id}/status` |
 | Civil Defense | `GET /cd-certificates`, `POST/PUT/DELETE`, `POST /cd-certificates/{id}/renewals`, `PUT /cd-certificates/renewals/{rid}`, `POST …/renewals/{rid}/complete` |
@@ -149,6 +149,11 @@ Payments are allocated to the given invoice(s) or FIFO to the oldest open invoic
 **Accounting** — invoices, payments, vendor bills and vendor payments create balanced, posted journal entries
 using `account_mapping` (seeded). If a mapping is missing the document is still saved and no journal is made.
 Posting into a closed fiscal period is refused. Cancelling a document reverses its journal.
+
+**Maintenance (AMC) invoices**: the annual value is per contract year and instalments are planned for all years (`AmcPlan`).
+Only the first invoice is issued by the system; `AmcReminderService` reminds the roles of `amc.invoice_due` 7 days before each later
+instalment, on its date, then every 3 days until staff issue or cancel it. A planned instalment has no journal, VAT or balance.
+Moving its date never moves `period_start` / `period_end`.
 
 **Background job** (every 6 h): marks overdue invoices, expires / auto-renews supply contracts, expires AMC
 contracts and Civil Defense certificates, flags low tanks (< 25 %).

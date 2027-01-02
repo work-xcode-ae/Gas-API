@@ -16,6 +16,7 @@ public static class NotificationEvents
     public const string RefillRequested = "refill.requested";
     public const string RefillAwaitingApproval = "refill.awaiting_approval";
     public const string TankLow = "tank.low";
+    public const string AmcInvoiceDue = "amc.invoice_due";
 
     public static readonly Def[] All =
     {
@@ -25,6 +26,7 @@ public static class NotificationEvents
         new(RefillRequested, "طلب تعبئة خزان", "Tank refill requested", null, null),
         new(RefillAwaitingApproval, "تعبئة بانتظار اعتماد الإدارة", "Refill awaiting management approval", null, null),
         new(TankLow, "خزان منخفض المستوى", "Tank level low", null, null),
+        new(AmcInvoiceDue, "فاتورة صيانة بانتظار الإصدار", "Maintenance invoice to issue", null, null),
     };
 }
 

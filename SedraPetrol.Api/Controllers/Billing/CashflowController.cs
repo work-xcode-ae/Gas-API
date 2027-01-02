@@ -293,8 +293,11 @@ public class CashflowController : ApiControllerBase
         // ---------- AMC instalments not yet invoiced ----------
         var deadAmc = new List<long>();
         foreach (var c in new[] { "terminated", "expired" }) if (await Lookups.IdOrNullAsync(LookupTypes.AmcStatus, c) is long x) deadAmc.Add(x);
+        // ended / terminated contracts: only what was already due and still has to be invoiced, never their later instalments
+        var amcCancelled = await Lookups.IdOrNullAsync(LookupTypes.AmcPaymentStatus, "cancelled") ?? -1;
         var amc = await Db.AmcPaymentSchedules.AsNoTracking()
-            .Where(s => s.InvoiceId == null && s.VendorBillId == null && s.DueDate <= t && s.Contract!.IsActive && (s.Contract.StatusId == null || !deadAmc.Contains(s.Contract.StatusId.Value)))
+            .Where(s => s.InvoiceId == null && s.VendorBillId == null && s.DueDate <= t && (s.StatusId == null || s.StatusId != amcCancelled)
+                        && (s.DueDate <= Today || (s.Contract!.IsActive && (s.Contract.StatusId == null || !deadAmc.Contains(s.Contract.StatusId.Value)))))
             .Select(s => new { s.Id, s.ContractId, s.DueDate, s.Amount, s.Label, s.Contract!.ContractNo, s.Contract.BranchId, s.Contract.BuildingId,
                                Bld = s.Contract.Building!.NameAr ?? s.Contract.Building.NameEn, Own = s.Contract.OwnerParty!.NameAr ?? s.Contract.OwnerParty.NameEn })
             .ToListAsync(ct);

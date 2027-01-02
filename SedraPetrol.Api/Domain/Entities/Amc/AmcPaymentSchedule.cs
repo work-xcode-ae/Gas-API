@@ -33,6 +33,19 @@ public partial class AmcPaymentSchedule : AuditableEntity
     [Column("invoice_id")]
     public long? InvoiceId { get; set; }
 
+    /// <summary>First day of service this instalment covers. Fixed when the instalment is planned: moving the invoice date never moves it.
+    /// NULL (instalments planned before this column) → the instalment date.</summary>
+    [Column("period_start")]
+    public DateOnly? PeriodStart { get; set; }
+
+    /// <summary>Last day of service this instalment covers. NULL → the day before the next instalment (or the contract end).</summary>
+    [Column("period_end")]
+    public DateOnly? PeriodEnd { get; set; }
+
+    /// <summary>Date of the last «maintenance invoice to issue» reminder (<c>AmcReminderService</c>).</summary>
+    [Column("last_reminder_on")]
+    public DateOnly? LastReminderOn { get; set; }
+
     [Column("notes")]
     public string? Notes { get; set; }
 

@@ -14,7 +14,8 @@ public class AmcContractsController : ApiControllerBase
 {
     /// <summary>A contract term: from the Settings setup (TemplateId, possibly reworded) or written for this contract.</summary>
     public record TermInput(string? Type, string Text, long? TemplateId = null);
-    public record ScheduleInput(string? Label, DateOnly DueDate, decimal Amount, string? Notes);
+    /// <summary>PeriodStart / PeriodEnd: the service days the instalment covers (empty → from its date to the next instalment).</summary>
+    public record ScheduleInput(string? Label, DateOnly DueDate, decimal Amount, string? Notes, DateOnly? PeriodStart = null, DateOnly? PeriodEnd = null);
     /// <summary>VendorId empty → our own company is the service provider (second party).</summary>
     public record AmcInput(long BuildingId, long? VendorId, long? OwnerPartyId, DateOnly StartDate, DateOnly EndDate, decimal? AnnualValue,
         string? VisitFrequency, short? VisitsTotal, short? ResponseTimeHours, bool EmergencyIncluded, string? Status, string? Notes,
@@ -77,9 +78,9 @@ public class AmcContractsController : ApiControllerBase
         Activity.Log("amc_contract", a.Id, "create", $"AMC {a.ContractNo} created", a.BuildingId, a.BranchId);
         await Db.SaveChangesAsync();
         await tx.CommitAsync();
-        // invoices follow the payment schedule: instalments already due are invoiced (and posted) now, the rest by the daily job on their due date
+        // only the first instalment is invoiced by the system (now when already due, else by the daily job on its date); staff issue the others
         var issued = 0; string? invoiceWarning = null;
-        try { issued = await OwnerBilling.IssueDueAmcAsync(a.Id); }
+        try { issued = await OwnerBilling.IssueFirstAmcAsync(a.Id); }
         catch (AppException ex) { invoiceWarning = ex.Message; }
         return CreatedAtAction(nameof(Get), new { id = a.Id }, new { a.Id, a.ContractNo, invoicesIssued = issued, invoiceWarning });
     }
@@ -101,6 +102,11 @@ public class AmcContractsController : ApiControllerBase
         if (input.AnnualValue != null && input.AnnualValue != a.AnnualValue) ContractGuard.EnsurePrice(Me);
         if (await Db.AmcContracts.AnyAsync(x => x.BuildingId == a.BuildingId && x.PremisesId == a.PremisesId && x.Id != id && x.IsActive && x.StartDate <= end && x.EndDate >= start))
             throw new BusinessRuleException("Another active AMC contract already covers this period for the building.");
+        // same number of instalments per year as the old contract
+        var oldPlan = await Db.AmcPaymentSchedules.AsNoTracking().Where(s => s.ContractId == id).Select(s => new { s.DueDate, s.PeriodStart }).ToListAsync();
+        var value = input.AnnualValue ?? a.AnnualValue ?? 0;
+        var perYear = AmcPlan.PerYear(a.StartDate, a.EndDate ?? a.StartDate.AddYears(1), oldPlan.Select(s => s.PeriodStart ?? s.DueDate).ToList());
+        var plan = value > 0 ? PlanLines(start, end, value, perYear) : new List<ScheduleInput>();
         var inc = await LkId(LookupTypes.ScopeItemType, "included");
         var scope = await Db.AmcScopeItems.AsNoTracking().Where(s => s.ContractId == id).ToListAsync();
         var terms = await Db.ContractTerms.AsNoTracking().Where(t => t.ContractType == "amc" && t.ContractId == id).OrderBy(t => t.SortOrder).ToListAsync();
@@ -110,14 +116,14 @@ public class AmcContractsController : ApiControllerBase
             scope.Where(s => s.ItemTypeId == inc).Select(s => s.Description).ToList(),
             scope.Where(s => s.ItemTypeId != inc).Select(s => s.Description).ToList(),
             terms.Select(t => new TermInput(t.Category, t.TextAr, t.SourceId)).ToList(),
-            null, null, PremisesId: a.PremisesId);
+            null, plan, AutoPaymentSchedule: false, PremisesId: a.PremisesId);
         var result = await Create(renewed);
         Activity.Log("amc_contract", a.Id, "renew", $"AMC {a.ContractNo} renewed for {start:yyyy-MM-dd} → {end:yyyy-MM-dd}", a.BuildingId, a.BranchId);
         await Db.SaveChangesAsync();
         return result;
     }
 
-    /// <summary>Update the contract. Scope / terms are replaced when sent; only un-billed schedule lines are replaced.</summary>
+    /// <summary>Update the contract. Scope / terms are replaced when sent; the payment plan can be replaced only while none of it is invoiced.</summary>
     [HttpPut("{id:long}")]
     public async Task<IActionResult> Update(long id, [FromBody] AmcInput input)
     {
@@ -134,10 +140,83 @@ public class AmcContractsController : ApiControllerBase
         return NoContent();
     }
 
-    [HttpPatch("{id:long}/status")]
-    public async Task<IActionResult> SetStatus(long id, [FromBody] BuildingsController.StatusInput input)
+    /// <summary>CancelLineIds: instalments already due that will not be invoiced, when the contract is terminated.</summary>
+    public record AmcStatusInput(string Status, List<long>? CancelLineIds = null, string? Reason = null);
+    public record LineDateInput(DateOnly DueDate, string Reason);
+    public record LineReasonInput(string Reason);
+
+    /// <summary>Instalments of the contract that are neither invoiced, billed nor cancelled.</summary>
+    private IQueryable<AmcPaymentSchedule> OpenLines(long contractId)
+    {
+        var cancelled = Db.LookupValues.Where(v => v.Code == "cancelled" && v.LookupType!.Code == LookupTypes.AmcPaymentStatus).Select(v => v.Id);
+        return Db.AmcPaymentSchedules.Where(s => s.ContractId == contractId && s.InvoiceId == null && s.VendorBillId == null && (s.StatusId == null || !cancelled.Contains(s.StatusId.Value)));
+    }
+
+    private async Task<(AmcContract A, AmcPaymentSchedule Line)> OpenLineAsync(long id, long lineId)
     {
         var a = await Db.AmcContracts.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("AmcContract", id);
+        EnsureBranchAccess(a.BranchId);
+        if (!await Db.AmcPaymentSchedules.AnyAsync(s => s.Id == lineId && s.ContractId == id)) throw new NotFoundException("Instalment", lineId);
+        // same row lock as issuing: a date change or a cancellation never overlaps with an invoice being issued
+        await Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE amc_payment_schedule SET updated_at = updated_at WHERE id = {lineId}");
+        var line = await OpenLines(id).FirstOrDefaultAsync(s => s.Id == lineId)
+                   ?? throw new BusinessRuleException("This instalment is already invoiced or cancelled. هذه الدفعة مفوترة أو ملغاة.");
+        return (a, line);
+    }
+
+    private static string Note(string? notes, string text) => $"{notes}\n{Today:yyyy-MM-dd}: {text}".Trim();
+
+    private async Task CancelLineAsync(AmcContract a, AmcPaymentSchedule s, string reason)
+    {
+        s.StatusId = await LkId(LookupTypes.AmcPaymentStatus, "cancelled");
+        s.Notes = Note(s.Notes, reason);
+        Activity.Log("amc_contract", a.Id, "instalment_cancel", $"{a.ContractNo}: {s.Label} ({s.DueDate:yyyy-MM-dd}) cancelled: {reason}", a.BuildingId, a.BranchId);
+    }
+
+    /// <summary>
+    /// Move the invoice date of an instalment that is not invoiced yet (signed contracts too: the price and the service period do not change).
+    /// The service periods are fixed first, so the revenue months stay the same.
+    /// </summary>
+    [HttpPost("{id:long}/schedule/{lineId:long}/date")]
+    [RequirePermission("amc.manage")]
+    public async Task<IActionResult> ChangeInstalmentDate(long id, long lineId, [FromBody] LineDateInput input)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason)) throw new AppException("Enter the reason. اكتب السبب.");
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        var (a, line) = await OpenLineAsync(id, lineId);
+        if (input.DueDate < a.StartDate || input.DueDate > a.EndDate) throw new AppException("The date must be inside the contract period. يجب أن يكون التاريخ داخل مدة العقد.");
+        if (input.DueDate == line.DueDate) throw new AppException("Choose a different date. اختر تاريخاً مختلفاً.");
+        var all = await Db.AmcPaymentSchedules.Where(s => s.ContractId == id).ToListAsync();
+        var periods = OwnerBillingService.AmcPeriods(a, all);
+        foreach (var s in all) (s.PeriodStart, s.PeriodEnd) = periods[s.Id];
+        var text = $"{line.DueDate:yyyy-MM-dd} → {input.DueDate:yyyy-MM-dd}: {input.Reason.Trim()}";
+        line.DueDate = input.DueDate; line.LastReminderOn = null; line.Notes = Note(line.Notes, text);
+        Activity.Log("amc_contract", a.Id, "instalment_date", $"{a.ContractNo}: {line.Label} {text}", a.BuildingId, a.BranchId);
+        await Db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return NoContent();
+    }
+
+    /// <summary>Cancel an instalment that will not be invoiced (e.g. left over after the contract ended). Its reminders stop.</summary>
+    [HttpPost("{id:long}/schedule/{lineId:long}/cancel")]
+    [RequirePermission("amc.manage")]
+    public async Task<IActionResult> CancelInstalment(long id, long lineId, [FromBody] LineReasonInput input)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason)) throw new AppException("Enter the reason. اكتب السبب.");
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        var (a, line) = await OpenLineAsync(id, lineId);
+        await CancelLineAsync(a, line, input.Reason.Trim());
+        await Db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return NoContent();
+    }
+
+    [HttpPatch("{id:long}/status")]
+    public async Task<IActionResult> SetStatus(long id, [FromBody] AmcStatusInput input)
+    {
+        var a = await Db.AmcContracts.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("AmcContract", id);
+        EnsureBranchAccess(a.BranchId);
+        var wasTerminated = await Lookups.CodeAsync(a.StatusId) == "terminated";
         a.StatusId = await Lk(LookupTypes.AmcStatus, null, input.Status, true, "status");
         a.IsActive = input.Status is "active" or "pending";
         if (input.Status == "terminated")
@@ -145,6 +224,18 @@ public class AmcContractsController : ApiControllerBase
             var scheduled = await Lookups.IdOrNullAsync(LookupTypes.VisitStatus, "scheduled");
             var cancelled = await LkId(LookupTypes.VisitStatus, "cancelled");
             await Db.MaintenanceVisits.Where(v => v.AmcContractId == id && v.StatusId == scheduled && v.ScheduledDate >= Today).ForEachAsync(v => v.StatusId = cancelled);
+            // instalments not invoiced: later ones are cancelled; of those already due only the ones the user chose (the rest wait to be invoiced)
+            var chosen = input.CancelLineIds ?? new();
+            var open = await OpenLines(id).Where(s => s.DueDate > Today || chosen.Contains(s.Id)).ToListAsync();
+            foreach (var s in open) await CancelLineAsync(a, s, string.IsNullOrWhiteSpace(input.Reason) ? "contract terminated" : input.Reason.Trim());
+        }
+        else if (wasTerminated && a.IsActive)
+        {
+            // terminated by mistake: its later instalments come back to the plan
+            var pendingLine = await LkId(LookupTypes.AmcPaymentStatus, "pending");
+            var lineCancelled = await OwnerBilling.CancelledAmcLineAsync();
+            await Db.AmcPaymentSchedules.Where(s => s.ContractId == id && s.StatusId == lineCancelled && s.DueDate > Today)
+                .ForEachAsync(s => { s.StatusId = pendingLine; s.LastReminderOn = null; });
         }
         Activity.Log("amc_contract", a.Id, "status_change", $"AMC {a.ContractNo} → {input.Status}", a.BuildingId, a.BranchId);
         await Db.SaveChangesAsync();
@@ -211,7 +302,7 @@ public class AmcContractsController : ApiControllerBase
     {
         var a = await Db.AmcContracts.FirstOrDefaultAsync(x => x.Id == id) ?? throw new NotFoundException("AmcContract", id);
         EnsureBranchAccess(a.BranchId);
-        var lines = await Db.AmcPaymentSchedules.Where(s => s.ContractId == id && s.InvoiceId == null && s.VendorBillId == null && s.DueDate <= Today)
+        var lines = await OpenLines(id).Where(s => s.DueDate <= Today)
             .OrderBy(s => s.DueDate).ToListAsync();
         if (lines.Count == 0) throw new BusinessRuleException("No instalment is due for invoicing yet.");
         await using var tx = await Db.Database.BeginTransactionAsync();
@@ -264,8 +355,21 @@ public class AmcContractsController : ApiControllerBase
     private static void Validate(AmcInput i)
     {
         if (i.EndDate <= i.StartDate) throw new AppException("End date must be after the start date.");
-        if (i.PaymentSchedule != null && i.AnnualValue != null && i.PaymentSchedule.Count > 0 && i.PaymentSchedule.Sum(p => p.Amount) != i.AnnualValue)
-            throw new AppException($"Payment schedule total ({i.PaymentSchedule.Sum(p => p.Amount)}) must equal the contract value ({i.AnnualValue}).");
+        if (i.PaymentSchedule is not { Count: > 0 } plan) return;
+        if (plan.Any(p => p.Amount <= 0)) throw new AppException("Every instalment needs an amount. أدخل مبلغ كل دفعة.");
+        if (plan.Any(p => p.DueDate < i.StartDate || p.DueDate > i.EndDate)) throw new AppException("Instalment dates must be inside the contract period. يجب أن تكون تواريخ الدفعات داخل مدة العقد.");
+        if (plan.Any(p => p.PeriodStart > p.PeriodEnd)) throw new AppException("The period of an instalment ends before it starts.");
+        // the value is per year: the first year must match it; later years may have another price. A contract shorter than a year is charged for its part.
+        if (i.AnnualValue == null || i.EndDate < i.StartDate.AddYears(1).AddDays(-AmcPlan.MinPeriodDays)) return;
+        var firstYear = plan.Where(p => (p.PeriodStart ?? p.DueDate) < i.StartDate.AddYears(1)).Sum(p => p.Amount);
+        if (firstYear != i.AnnualValue)
+            throw new AppException($"The instalments of the first year ({firstYear}) must equal the annual value ({i.AnnualValue}). مجموع دفعات السنة الأولى يجب أن يساوي القيمة السنوية.");
+    }
+
+    private static List<ScheduleInput> PlanLines(DateOnly start, DateOnly end, decimal annual, int perYear)
+    {
+        var lines = AmcPlan.Build(start, end, annual, perYear);
+        return lines.Select(l => new ScheduleInput(lines.Count == 1 ? "الدفعة الكاملة" : $"دفعة {l.No}", l.PeriodStart, l.Amount, null, l.PeriodStart, l.PeriodEnd)).ToList();
     }
 
     private async Task Apply(AmcContract a, AmcInput i)
@@ -315,17 +419,17 @@ public class AmcContractsController : ApiControllerBase
         }
         if (replaceSchedule)
         {
+            if (await Db.AmcPaymentSchedules.AnyAsync(s => s.ContractId == a.Id && (s.InvoiceId != null || s.VendorBillId != null)))
+                throw new BusinessRuleException("Part of the payment plan is already invoiced, so the plan cannot be replaced. جزء من خطة الدفع مفوتر ولا يمكن استبدالها.");
             Db.AmcPaymentSchedules.RemoveRange(await Db.AmcPaymentSchedules.Where(s => s.ContractId == a.Id && s.VendorBillId == null).ToListAsync());
             var pending = await LkId(LookupTypes.AmcPaymentStatus, "pending");
             var lines = i.PaymentSchedule ?? new();
             if (lines.Count == 0 && i.AutoPaymentSchedule && (a.AnnualValue ?? 0) > 0)
             {
-                // default: one instalment per quarter across the contract period
-                var dates = VisitDates(a.StartDate, a.EndDate!.Value, "quarterly");
-                var each = Math.Round(a.AnnualValue!.Value / dates.Count, 2);
-                lines = dates.Select((d, n) => new ScheduleInput($"Instalment {n + 1}", d, n == dates.Count - 1 ? a.AnnualValue.Value - each * (dates.Count - 1) : each, null)).ToList();
+                // default: one instalment per quarter in every contract year
+                lines = PlanLines(a.StartDate, a.EndDate!.Value, a.AnnualValue!.Value, 4);
             }
-            foreach (var s in lines) Db.AmcPaymentSchedules.Add(new AmcPaymentSchedule { ContractId = a.Id, Label = s.Label, DueDate = s.DueDate, Amount = s.Amount, StatusId = pending, Notes = s.Notes });
+            foreach (var s in lines) Db.AmcPaymentSchedules.Add(new AmcPaymentSchedule { ContractId = a.Id, Label = s.Label, DueDate = s.DueDate, Amount = s.Amount, StatusId = pending, Notes = s.Notes, PeriodStart = s.PeriodStart, PeriodEnd = s.PeriodEnd });
         }
         await Db.SaveChangesAsync();
     }
@@ -333,9 +437,7 @@ public class AmcContractsController : ApiControllerBase
     internal static List<DateOnly> VisitDates(DateOnly start, DateOnly end, string frequency)
     {
         var months = frequency switch { "monthly" => 1, "bimonthly" => 2, "quarterly" => 3, "semi_annual" => 6, "annual" => 12, _ => 3 };
-        var list = new List<DateOnly>();
-        for (var d = start; d <= end; d = d.AddMonths(months)) list.Add(d);
-        return list.Count == 0 ? new List<DateOnly> { start } : list;
+        return AmcPlan.Starts(start, end, months);   // every contract year
     }
 
     private async Task GenerateVisits(AmcContract a)
@@ -345,7 +447,7 @@ public class AmcContractsController : ApiControllerBase
         var preventive = await LkId(LookupTypes.VisitType, "preventive");
         var template = await Db.ChecklistTemplates.Where(t => t.VisitTypeId == preventive && t.IsActive).Select(t => (long?)t.Id).FirstOrDefaultAsync();
         var n = 0;
-        foreach (var d in VisitDates(a.StartDate, a.EndDate!.Value, freq).Take(a.VisitsTotal ?? 100))
+        foreach (var d in VisitDates(a.StartDate, a.EndDate!.Value, freq).Take(a.VisitsTotal ?? int.MaxValue))
         {
             n++;
             var v = new MaintenanceVisit
@@ -392,6 +494,8 @@ public class AmcContractsController : ApiControllerBase
         var paidInv = await billing.PaidByInvoiceAsync(invIds);
         var vatRate = billing.DefaultVatRate;
         var dueDays = billing.DueDays;
+        var lineCancelled = await OwnerBilling.CancelledAmcLineAsync();
+        var autoLines = (await OwnerBilling.AutoIssueLinesAsync(list.Count == 1 ? list[0].Id : null)).Select(x => x.LineId).ToHashSet();
 
         return list.Select(a =>
         {
@@ -403,6 +507,7 @@ public class AmcContractsController : ApiControllerBase
             var done = mv.Where(x => Code(x.StatusId) == "completed").OrderBy(x => x.VisitDate ?? x.ScheduledDate).ToList();
             var next = mv.Where(x => Code(x.StatusId) is "scheduled" or "in_progress" && x.ScheduledDate >= Today).OrderBy(x => x.ScheduledDate).FirstOrDefault();
             var b = buildings.GetValueOrDefault(a.BuildingId!.Value);
+            var periods = OwnerBillingService.AmcPeriods(a, schedule.Where(s => s.ContractId == a.Id));
             var site = a.PremisesId != null ? sites.FirstOrDefault(x => x.Id == a.PremisesId) : sites.FirstOrDefault(x => x.PremisesType == PremisesTypes.Villa && x.BuildingId == a.BuildingId);
             return (object)new
             {
@@ -431,6 +536,7 @@ public class AmcContractsController : ApiControllerBase
                             s.Id, s.DueDate, s.Amount, s.Label, s.VendorBillId, invoiceId = (long?)inv.Id, inv.InvoiceNo, issueDate = (DateOnly?)inv.IssueDate,
                             invoiceDueDate = (DateOnly?)inv.DueDate, total, paid, balance, customerId = (long?)inv.TenantId, status = st,
                             daysLate = st == "overdue" ? Today.DayNumber - inv.DueDate.DayNumber : 0,
+                            periodStart = periods[s.Id].Start, periodEnd = periods[s.Id].End, s.Notes,
                         };
                     }
                     if (s.VendorBillId != null)
@@ -439,12 +545,14 @@ public class AmcContractsController : ApiControllerBase
                         return new { s.Id, s.DueDate, s.Amount, s.Label, s.VendorBillId, status = billPaid ? "paid" : "issued" };
                     }
                     var expected = BillingService.R2(s.Amount * (1 + vatRate / 100m));
-                    var ready = s.DueDate <= Today;
+                    var off = s.StatusId == lineCancelled;
+                    var ready = !off && s.DueDate <= Today;
                     return new
                     {
                         s.Id, s.DueDate, s.Amount, s.Label, s.VendorBillId, invoiceId = (long?)null, invoiceNo = (string?)null, issueDate = (DateOnly?)null,
                         invoiceDueDate = (DateOnly?)s.DueDate.AddDays(dueDays), total = expected, paid = 0m, balance = expected, customerId = (long?)null,
-                        status = ready ? "ready" : "scheduled", daysLate = ready ? Today.DayNumber - s.DueDate.DayNumber : 0,
+                        status = off ? "cancelled" : ready ? "ready" : "scheduled", daysLate = ready ? Today.DayNumber - s.DueDate.DayNumber : 0,
+                        periodStart = periods[s.Id].Start, periodEnd = periods[s.Id].End, s.Notes, autoIssue = autoLines.Contains(s.Id),
                     };
                 }),
                 terms = terms.Where(t => t.ContractId == a.Id && !t.IsCustom).Select(t => t.Description),
@@ -471,7 +579,11 @@ public class AmcScopeItemsController : CrudController<AmcScopeItem>
 public class AmcPaymentSchedulesController : CrudController<AmcPaymentSchedule>
 {
     private Task Guard(long contractId) { ContractGuard.EnsurePrice(Me); return ContractGuard.EnsureNotSignedAsync(Db, contractId); }
+    private static void EnsureNotInvoiced(AmcPaymentSchedule s)
+    {
+        if (s.InvoiceId != null || s.VendorBillId != null) throw new BusinessRuleException("This instalment is already invoiced and cannot be changed. هذه الدفعة مفوترة ولا يمكن تعديلها.");
+    }
     protected override Task OnCreatingAsync(AmcPaymentSchedule entity) => Guard(entity.ContractId);
-    protected override Task OnUpdatingAsync(AmcPaymentSchedule existing, AmcPaymentSchedule incoming) => Guard(existing.ContractId);
-    protected override Task OnDeletingAsync(AmcPaymentSchedule entity) => Guard(entity.ContractId);
+    protected override Task OnUpdatingAsync(AmcPaymentSchedule existing, AmcPaymentSchedule incoming) { EnsureNotInvoiced(existing); return Guard(existing.ContractId); }
+    protected override Task OnDeletingAsync(AmcPaymentSchedule entity) { EnsureNotInvoiced(entity); return Guard(entity.ContractId); }
 }

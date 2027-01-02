@@ -68,6 +68,10 @@ public class DailyJobsService : BackgroundService
         var amcExpired = await lookups.IdOrNullAsync(LookupTypes.AmcStatus, "expired");
         foreach (var a in await db.AmcContracts.Where(a => a.StatusId == amcActive && a.EndDate < today).ToListAsync(ct))
             a.StatusId = amcExpired;
+        // a contract signed for a later start becomes active on its start date
+        var amcPending = await lookups.IdOrNullAsync(LookupTypes.AmcStatus, "pending");
+        foreach (var a in await db.AmcContracts.Where(a => a.StatusId == amcPending && a.IsActive && a.StartDate <= today && a.EndDate >= today).ToListAsync(ct))
+            a.StatusId = amcActive;
 
         // 4. Civil Defense certificates
         var cdValid = await lookups.IdOrNullAsync(LookupTypes.CdStatus, "valid");
@@ -115,11 +119,11 @@ public class DailyJobsService : BackgroundService
             }
         }
 
-        // 6. Owner billing: AMC instalments that reached their due date are invoiced and posted automatically
+        // 6. Owner billing: only the first instalment of an AMC contract is invoiced automatically; staff are reminded of the others
         try
         {
-            var n = await sp.GetRequiredService<OwnerBillingService>().IssueDueAmcAsync(null, sp.GetRequiredService<ILogger<DailyJobsService>>());
-            if (n > 0) sp.GetRequiredService<ILogger<DailyJobsService>>().LogInformation("Daily jobs: {Count} AMC instalment invoices issued.", n);
+            var n = await sp.GetRequiredService<OwnerBillingService>().IssueFirstAmcAsync(null, sp.GetRequiredService<ILogger<DailyJobsService>>());
+            if (n > 0) sp.GetRequiredService<ILogger<DailyJobsService>>().LogInformation("Daily jobs: {Count} first AMC invoices issued.", n);
             // AMC revenue earned up to today: deferred revenue → maintenance revenue, month by month
             var rec = await sp.GetRequiredService<AmcRevenueService>().RecognizeAsync();
             if (rec.Entries > 0) sp.GetRequiredService<ILogger<DailyJobsService>>().LogInformation("Daily jobs: AMC revenue recognised {Amount} in {Entries} entries.", rec.Amount, rec.Entries);
@@ -127,6 +131,17 @@ public class DailyJobsService : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             sp.GetRequiredService<ILogger<DailyJobsService>>().LogWarning(ex, "AMC auto-invoicing failed (will retry).");
+        }
+
+        // 7. Reminders: maintenance invoices that staff have to issue
+        try
+        {
+            var n = await sp.GetRequiredService<AmcReminderService>().RunAsync(ct);
+            if (n > 0) sp.GetRequiredService<ILogger<DailyJobsService>>().LogInformation("Daily jobs: {Count} maintenance invoice reminders sent.", n);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            sp.GetRequiredService<ILogger<DailyJobsService>>().LogWarning(ex, "Maintenance invoice reminders failed (will retry).");
         }
     }
 }

@@ -8,7 +8,8 @@ public class AlertsQuery
 {
     private readonly AppDbContext _db;
     private readonly LookupService _lookups;
-    public AlertsQuery(AppDbContext db, LookupService lookups) { _db = db; _lookups = lookups; }
+    private readonly OwnerBillingService _owner;
+    public AlertsQuery(AppDbContext db, LookupService lookups, OwnerBillingService owner) { _db = db; _lookups = lookups; _owner = owner; }
 
     public record Alert(string Type, string Severity, long EntityId, string Reference, string? BuildingName, DateOnly? DueDate, int? DaysLeft, string MessageEn, string MessageAr);
 
@@ -33,6 +34,16 @@ public class AlertsQuery
                      .Select(a => new { a.Id, a.ContractNo, a.EndDate, a.Building!.NameAr, a.Building.NameEn }).ToListAsync())
             list.Add(new Alert("amc_contract", Sev(a.EndDate), a.Id, a.ContractNo, a.NameAr ?? a.NameEn, a.EndDate, Left(a.EndDate),
                 $"Maintenance contract {a.ContractNo} ends {a.EndDate:yyyy-MM-dd}", $"عقد الصيانة {a.ContractNo} ينتهي في {a.EndDate:yyyy-MM-dd}"));
+
+        // maintenance invoices staff have to issue (the first invoice of a contract is issued by the system)
+        var amcLineCancelled = await _lookups.IdOrNullAsync(LookupTypes.AmcPaymentStatus, "cancelled") ?? -1;
+        var auto = (await _owner.AutoIssueLinesAsync()).Where(x => x.DueDate > today).Select(x => x.LineId).ToHashSet();
+        foreach (var s in await _db.AmcPaymentSchedules.AsNoTracking().Where(s => (all || branches.Contains(s.Contract!.BranchId)) && s.InvoiceId == null && s.VendorBillId == null
+                                                                                 && (s.StatusId == null || s.StatusId != amcLineCancelled) && s.DueDate <= limit)
+                     .Select(s => new { s.Id, s.ContractId, s.Contract!.ContractNo, s.Label, s.DueDate, s.Contract.Building!.NameAr, s.Contract.Building.NameEn }).ToListAsync())
+            if (!auto.Contains(s.Id))
+                list.Add(new Alert("amc_invoice", Sev(s.DueDate), s.ContractId, s.ContractNo, s.NameAr ?? s.NameEn, s.DueDate, Left(s.DueDate),
+                    $"Maintenance invoice to issue: {s.ContractNo} ({s.Label}) {s.DueDate:yyyy-MM-dd}", $"فاتورة صيانة بانتظار الإصدار: {s.ContractNo} ({s.Label}) {s.DueDate:yyyy-MM-dd}"));
 
         foreach (var c in await _db.SupplyContracts.AsNoTracking().Where(c => (all || branches.Contains(c.BranchId)) && c.IsActive && !c.AutoRenew && c.EndDate != null && c.EndDate <= limit)
                      .Select(c => new { c.Id, c.ContractNo, c.EndDate, c.Unit!.Building!.NameAr, c.Unit.Building.NameEn }).ToListAsync())

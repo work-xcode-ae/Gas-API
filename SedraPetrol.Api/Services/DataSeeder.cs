@@ -65,7 +65,7 @@ public class DataSeeder
         ("SEVERITY", "Severity", "الخطورة", new[] { ("info", "Info", "معلومة"), ("low", "Low", "منخفضة"), ("medium", "Medium", "متوسطة"), ("high", "High", "عالية"), ("critical", "Critical", "حرجة") }),
         ("AMC_STATUS", "AMC status", "حالة عقد الصيانة", new[] { ("pending", "Pending", "معلق"), ("active", "Active", "نشط"), ("expired", "Expired", "منتهي"), ("terminated", "Terminated", "ملغي") }),
         ("AMC_TERM_TYPE", "AMC term category", "فئة بند العقد", new[] { ("general", "General", "عام"), ("payment", "Payment", "الدفع"), ("sla", "Service level", "مستوى الخدمة"), ("liability", "Liability", "المسؤولية"), ("termination", "Termination", "الإنهاء"), ("other", "Other", "أخرى") }),
-        ("AMC_PAYMENT_STATUS", "AMC payment status", "حالة دفعة العقد", new[] { ("pending", "Pending", "معلقة"), ("invoiced", "Invoiced", "صدرت الفاتورة"), ("billed", "Billed", "مفوترة"), ("paid", "Paid", "مدفوعة") }),
+        ("AMC_PAYMENT_STATUS", "AMC payment status", "حالة دفعة العقد", new[] { ("pending", "Pending", "معلقة"), ("invoiced", "Invoiced", "صدرت الفاتورة"), ("billed", "Billed", "مفوترة"), ("paid", "Paid", "مدفوعة"), ("cancelled", "Cancelled", "ملغاة") }),
         ("SCOPE_ITEM_TYPE", "Scope item type", "نوع بند النطاق", new[] { ("included", "Included", "مشمول"), ("excluded", "Excluded", "غير مشمول") }),
         ("CD_CERT_TYPE", "Civil Defense certificate type", "نوع شهادة الدفاع المدني", new[] { ("gas_installation", "Gas installation", "تمديدات الغاز"), ("fire_safety", "Fire safety", "السلامة من الحريق"), ("completion", "Completion", "إنجاز"), ("other", "Other", "أخرى"), ("noc", "NOC", "شهادة عدم ممانعة (NOC)"), ("istifa", "Istifa", "استيفاء") }),
         ("CD_STATUS", "Civil Defense status", "حالة الدفاع المدني", new[] { ("valid", "Valid", "سارية"), ("expired", "Expired", "منتهية"), ("renewal_in_progress", "Renewal in progress", "قيد التجديد"), ("pending", "Requested (not issued yet)", "قيد الإصدار") }),
@@ -127,6 +127,7 @@ public class DataSeeder
             (NotificationEvents.RefillRequested, new[] { "ADMIN", "MANAGER" }),
             (NotificationEvents.RefillAwaitingApproval, new[] { "ADMIN", "MANAGER" }),
             (NotificationEvents.TankLow, new[] { "ADMIN", "MANAGER", "TECHNICIAN" }),
+            (NotificationEvents.AmcInvoiceDue, new[] { "ADMIN", "MANAGER" }),   // existing databases: added by migration AmcInvoiceAlerts
         };
         foreach (var (evt, codes) in plan)
             foreach (var c in codes)

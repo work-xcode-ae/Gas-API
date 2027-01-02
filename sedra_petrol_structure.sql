@@ -1614,7 +1614,7 @@ CREATE TABLE [dbo].[amc_term] (
 GO
 
 -- amc_payment_schedule  (created in migration InitialCreate, 17 Oct)
--- columns added later: invoice_id (allcontract 18 Oct)
+-- columns added later: invoice_id (allcontract 18 Oct), period_start, period_end, last_reminder_on (AmcInvoiceAlerts 2 Jan)
 CREATE TABLE [dbo].[amc_payment_schedule] (
     [id]              bigint IDENTITY(1,1) NOT NULL,
     [amount]          decimal(14,2) NOT NULL,
@@ -1625,7 +1625,10 @@ CREATE TABLE [dbo].[amc_payment_schedule] (
     [invoice_id]      bigint NULL,
     [is_deleted]      bit NOT NULL,
     [label]           nvarchar(100) NULL,
+    [last_reminder_on] date NULL,
     [notes]           nvarchar(max) NULL,
+    [period_end]      date NULL,
+    [period_start]    date NULL,
     [status_id]       bigint NULL,
     [updated_at]      datetimeoffset NULL,
     [updated_by]      bigint NULL,

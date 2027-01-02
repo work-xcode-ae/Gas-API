@@ -47,6 +47,7 @@ builder.Services.AddScoped<TankLevelEstimator>();
 builder.Services.AddScoped<AmcRevenueService>();
 builder.Services.AddScoped<MeterOps>();
 builder.Services.AddScoped<AlertsQuery>();
+builder.Services.AddScoped<AmcReminderService>();
 builder.Services.AddScoped<FileStorageService>();
 builder.Services.AddScoped<DataSeeder>();
 builder.Services.AddScoped<TokenService>();
