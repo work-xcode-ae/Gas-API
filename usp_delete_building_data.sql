@@ -73,6 +73,7 @@ BEGIN
     CREATE TABLE #pt   (id bigint PRIMARY KEY);   -- owner parties to delete
     CREATE TABLE #doc  (id bigint PRIMARY KEY);   -- documents
     CREATE TABLE #act  (id bigint PRIMARY KEY);   -- activity log rows
+    CREATE TABLE #acc  (id bigint PRIMARY KEY);   -- ledger accounts of the deleted parties
 
     BEGIN TRY
         BEGIN TRANSACTION;
@@ -161,7 +162,7 @@ BEGIN
             UNION SELECT journal_entry_id FROM dbo.vendor_payment  WHERE id IN (SELECT id FROM #vp)  AND journal_entry_id IS NOT NULL
             UNION SELECT journal_entry_id FROM dbo.voucher         WHERE id IN (SELECT id FROM #vch) AND journal_entry_id IS NOT NULL
             UNION SELECT id FROM dbo.journal_entry WHERE source_id IS NOT NULL AND (
-                     (source_type = N'invoice'         AND source_id IN (SELECT id FROM #inv))
+                     (source_type IN (N'invoice', N'amc_revenue') AND source_id IN (SELECT id FROM #inv))
                   OR (source_type = N'payment'         AND source_id IN (SELECT id FROM #pay))
                   OR (source_type = N'credit_note'     AND source_id IN (SELECT id FROM #cn))
                   OR (source_type = N'customer_refund' AND source_id IN (SELECT id FROM #ref))
@@ -364,14 +365,30 @@ BEGIN
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (72, N'unit', N'deleted', @n);
         DELETE FROM dbo.[building] WHERE id = @BuildingId;
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (73, N'building', N'deleted', @n);
+        -- mobile app login of the deleted tenants (customer_account has no cascade from party_customer)
+        DELETE FROM dbo.[customer_session] WHERE account_id IN (SELECT id FROM dbo.customer_account WHERE tenant_id IN (SELECT id FROM #tn));
+        SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (74, N'customer_session', N'deleted', @n);
+        DELETE FROM dbo.[customer_account] WHERE tenant_id IN (SELECT id FROM #tn);
+        SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (74, N'customer_account', N'deleted', @n);
         DELETE FROM dbo.[party_customer] WHERE party_id IN (SELECT id FROM #tn);
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (74, N'party_customer', N'deleted', @n);
         DELETE FROM dbo.[party_contact] WHERE party_contact.party_id IN (SELECT id FROM #tn UNION SELECT id FROM #pt) AND NOT EXISTS (SELECT 1 FROM dbo.party_customer r WHERE r.party_id = party_contact.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.party_vendor r WHERE r.party_id = party_contact.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.employee r WHERE r.party_id = party_contact.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.driver r WHERE r.party_id = party_contact.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.building_owner r WHERE r.party_id = party_contact.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.contract_amc_spec r WHERE r.owner_party_id = party_contact.party_id);
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (75, N'party_contact', N'deleted', @n);
         DELETE FROM dbo.[party_bank_account] WHERE party_bank_account.party_id IN (SELECT id FROM #tn UNION SELECT id FROM #pt) AND NOT EXISTS (SELECT 1 FROM dbo.party_customer r WHERE r.party_id = party_bank_account.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.party_vendor r WHERE r.party_id = party_bank_account.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.employee r WHERE r.party_id = party_bank_account.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.driver r WHERE r.party_id = party_bank_account.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.building_owner r WHERE r.party_id = party_bank_account.party_id) AND NOT EXISTS (SELECT 1 FROM dbo.contract_amc_spec r WHERE r.owner_party_id = party_bank_account.party_id);
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (76, N'party_bank_account', N'deleted', @n);
+        INSERT INTO #acc SELECT DISTINCT account_id FROM dbo.party WHERE account_id IS NOT NULL AND id IN (SELECT id FROM #tn UNION SELECT id FROM #pt);
         DELETE FROM dbo.[party] WHERE party.id IN (SELECT id FROM #tn UNION SELECT id FROM #pt) AND NOT EXISTS (SELECT 1 FROM dbo.party_customer r WHERE r.party_id = party.id) AND NOT EXISTS (SELECT 1 FROM dbo.party_vendor r WHERE r.party_id = party.id) AND NOT EXISTS (SELECT 1 FROM dbo.employee r WHERE r.party_id = party.id) AND NOT EXISTS (SELECT 1 FROM dbo.driver r WHERE r.party_id = party.id) AND NOT EXISTS (SELECT 1 FROM dbo.building_owner r WHERE r.party_id = party.id) AND NOT EXISTS (SELECT 1 FROM dbo.contract_amc_spec r WHERE r.owner_party_id = party.id);
         SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (77, N'party', N'deleted', @n);
+        -- the party's own ledger account, when nothing was ever posted or mapped to it
+        DELETE FROM dbo.[account] WHERE id IN (SELECT id FROM #acc)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[party] x WHERE x.account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[journal_line] x WHERE x.account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[account] x WHERE x.parent_account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[account_mapping] x WHERE x.debit_account_id = account.id OR x.credit_account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[bank_account] x WHERE x.gl_account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[voucher] x WHERE x.account_id = account.id)
+            AND NOT EXISTS (SELECT 1 FROM dbo.[vendor_bill_item] x WHERE x.expense_account_id = account.id);
+        SET @n = @@ROWCOUNT; INSERT INTO @log (step, tbl, action, rows_affected) VALUES (78, N'account (ledger accounts of the parties)', N'deleted', @n);
 
         IF @Execute = 1
         BEGIN
