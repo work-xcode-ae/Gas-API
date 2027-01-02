@@ -4,6 +4,7 @@ One TEST set (building, owner, unit, meter, tenant, contracts, readings, invoice
 Runs on the server, as root, next to usp_delete_building_data.sql:
 
     python3 test_data.py add --url https://api.example.com     creates it through the normal API (asks for a portal admin login)
+    python3 test_data.py terms                                 adds the standard contract terms ("add" already does this)
     python3 test_data.py preview                               what a removal would delete; changes nothing
     python3 test_data.py remove                                deletes it in one transaction and sets the unused numbers back
 
@@ -120,7 +121,21 @@ def add(url):
     others = sql(f"SELECT COUNT(*) FROM customer_account WHERE is_enabled = 1 AND tenant_id <> {tenant}")[0][0]
     print(f'App sign-in email: {EMAIL}   app access: {"on" if access["enabled"] else "OFF"}   fixed test code: {"yes" if access["testMode"] else "NO - codes go by email, this address cannot receive them"}')
     if others != '0': print(f'WARNING: {others} other customer(s) also have app access. Switch it off in the portal while the fixed test code is in use.')
+    terms()
     print('ADD DONE')
+
+
+def terms():
+    """The standard terms of Settings on the TEST gas contract, like a contract made in the portal. Safe to run again."""
+    b = int(json.load(open(STATE))['building']) if os.path.exists(STATE) else 0
+    n = sql(f"""DECLARE @c bigint = (SELECT MAX(c.id) FROM [contract] c JOIN contract_supply_spec s ON s.contract_id = c.id JOIN party p ON p.id = s.tenant_id JOIN unit u ON u.id = c.unit_id
+        JOIN building b ON b.id = u.building_id WHERE b.id = {b} AND b.name_en = N'{NAME}' AND p.name_en = N'{TENANT}');
+    IF @c IS NOT NULL AND NOT EXISTS (SELECT 1 FROM contract_term WHERE contract_id = @c)
+        INSERT INTO contract_term (contract_type, contract_id, source_id, category, text_ar, is_custom, is_modified, is_default, is_active, is_deleted, sort_order, created_at, updated_at)
+        SELECT contract_type, @c, id, category, text_ar, 0, 0, 0, 1, 0, sort_order, SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET() FROM contract_term
+        WHERE contract_id IS NULL AND contract_type = 'supply' AND is_active = 1 AND is_default = 1 AND is_deleted = 0;
+    SELECT COUNT(*) FROM contract_term WHERE contract_id = @c;""")[0][0]
+    print('Terms on the TEST gas contract:', n)
 
 
 # ------------------------------------------------------------------ preview / remove
@@ -180,7 +195,8 @@ def show(rows):
 
 
 if __name__ == '__main__':
-    a = argparse.ArgumentParser(); a.add_argument('action', choices=('add', 'preview', 'remove')); a.add_argument('--url')
+    a = argparse.ArgumentParser(); a.add_argument('action', choices=('add', 'terms', 'preview', 'remove')); a.add_argument('--url')
     o = a.parse_args()
     if o.action == 'add': add(o.url or sys.exit('--url is required'))
+    elif o.action == 'terms': terms()
     else: remove(o.action == 'remove')
